@@ -44,7 +44,7 @@ System opiera się na relacyjnym schemacie danych odwzorowującym domenę esport
 | Prefiks | Zasoby |
 |---|---|
 | `/api/token/`, `/api/token/refresh/`, `/api/token/verify/` | tokeny JWT |
-| `/api/schema/`, `/api/docs/` | schemat OpenAPI i Swagger UI |
+| `/api/schema/`, `/api/docs/`, `/api/redoc/` | schemat OpenAPI, Swagger UI i Redoc |
 | `/tournaments/api/` | `register/`, `me/`, `change-password/` |
 | `/tournaments/api/v1/` | `games/`, `tags/`, `teams/`, `tournaments/`, `registrations/`, `matches/`, `summary/` |
 | `/admin/` | panel Django Admin |
@@ -65,6 +65,18 @@ Akcje niestandardowe:
 
 Szczegółowe kontrakty (pola, kody HTTP, komunikaty błędów) opisuje [`.spec/02_api_contracts.md`](.spec/02_api_contracts.md).
 
+### Paginacja
+Wszystkie listy używają `StandardResultsSetPagination` (`tournaments/pagination.py`): domyślnie 10 wyników na stronę, rozmiar strony można zmienić parametrem `?page_size=` (maksymalnie 50, większe wartości są przycinane do 50), a stronę wybiera `?page=`. Odpowiedź ma postać `{"count", "next", "previous", "results"}`. Wyjątkiem jest `standings/`, które zwraca zwykłą listę.
+
+### Dokumentacja OpenAPI
+* **Swagger UI:** `/api/docs/` (interaktywne testowanie z tokenem JWT, przycisk *Authorize*).
+* **Redoc:** `/api/redoc/` (czytelna dokumentacja referencyjna).
+* **Schemat na żywo:** `/api/schema/`.
+* **Statyczny kontrakt:** [`schema.yml`](schema.yml) w katalogu głównym repozytorium. Akcje biznesowe i widoki konta mają polskie `summary`/`description` oraz jawnie opisane kody odpowiedzi (200, 201, 400, 401, 403, 404, 409) z przykładowymi komunikatami. Po zmianie API kontrakt należy wygenerować ponownie:
+  ```bash
+  python manage.py spectacular --validate --fail-on-warn --file schema.yml
+  ```
+
 ## Struktura projektu
 ```text
 ClutchCup_174694/
@@ -74,10 +86,12 @@ ClutchCup_174694/
 ├── tournaments/            # Główna aplikacja domenowa
 │   ├── migrations/         # Migracje schematu bazy danych
 │   ├── admin.py            # Personalizacja panelu Django Admin
-│   ├── cbv_views.py        # Widoki konta (rejestracja, /me/, zmiana hasła) i podsumowania
+│   ├── cbv_views.py        # Widoki JWT, konta (rejestracja, /me/, zmiana hasła) i statystyk
 │   ├── exceptions.py       # ConflictError (HTTP 409)
 │   ├── filters.py          # Klasy FilterSet (filtrowanie zakresowe gte/lte)
 │   ├── models.py           # Modele relacyjne, więzy i walidatory
+│   ├── openapi.py          # Wspólne odpowiedzi błędów i przykłady dla drf-spectacular
+│   ├── pagination.py       # StandardResultsSetPagination (page_size, max 50)
 │   ├── permissions.py      # Własne klasy BasePermission
 │   ├── serializers.py      # Serializatory listy, szczegółów i walidacja
 │   ├── tests.py            # Testy automatyczne APITestCase
@@ -86,5 +100,6 @@ ClutchCup_174694/
 ├── .gitignore
 ├── manage.py
 ├── README.md
-└── requirements.txt
+├── requirements.txt
+└── schema.yml              # Statyczny kontrakt OpenAPI 3.0 (generowany przez drf-spectacular)
 ```

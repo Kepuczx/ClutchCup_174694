@@ -4,7 +4,7 @@ Konwencje wspólne:
 
 - `Content-Type: application/json`. Daty w ISO 8601 ze strefą (`2026-12-05T18:00:00+01:00`), odpowiedzi w strefie `Europe/Warsaw`.
 - Kwoty (`DecimalField`) w odpowiedziach są **stringami**, np. `"1500.00"` (domyślne `COERCE_DECIMAL_TO_STRING`).
-- Listy są paginowane: `{"count", "next", "previous", "results": [...]}`, `PAGE_SIZE = 10`, parametr `?page=`.
+- Listy są paginowane (`StandardResultsSetPagination`): `{"count", "next", "previous", "results": [...]}`, domyślnie 10 wyników, `?page=` wybiera stronę, a `?page_size=` zmienia jej rozmiar (maks. 50; większe wartości są przycinane do 50, niepoprawne ignorowane). Strona spoza zakresu daje **404**.
 - „Auth” w tabelach: `—` oznacza dostęp bez tokenu, `JWT` wymaga `Authorization: Bearer <access>`.
 - Kody błędów zgodne z polityką z `00_architecture_guidelines.md` §8. Treść i warunki błędów 409/400 dla reguł biznesowych opisuje `03_business_invariants.md` (identyfikatory `INV-xx`).
 

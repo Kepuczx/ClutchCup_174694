@@ -38,6 +38,8 @@ ClutchCup_174694/
 │   ├── permissions.py
 │   ├── filters.py
 │   ├── exceptions.py           # ConflictError (HTTP 409)
+│   ├── openapi.py              # wspólne odpowiedzi błędów dla @extend_schema
+│   ├── pagination.py           # StandardResultsSetPagination
 │   ├── cbv_views.py            # widoki kont + widoki podsumowań (APIView)
 │   ├── viewsets.py             # ModelViewSet + akcje @action
 │   ├── urls.py                 # app_name = 'tournaments'
@@ -79,7 +81,7 @@ DATABASES = {
 }
 ```
 
-Pozostała konfiguracja `REST_FRAMEWORK`, `SIMPLE_JWT` i `SPECTACULAR_SETTINGS` jest już w repozytorium i zostaje bez zmian. Domyślne uprawnienie to `IsAuthenticatedOrReadOnly`, paginacja `PageNumberPagination`, `PAGE_SIZE = 10`.
+Domyślne uprawnienie to `IsAuthenticatedOrReadOnly`. Paginacja: `DEFAULT_PAGINATION_CLASS = 'tournaments.pagination.StandardResultsSetPagination'` (`page_size = 10`, `page_size_query_param = 'page_size'`, `max_page_size = 50`; ustawienie `PAGE_SIZE` nie jest używane). `SIMPLE_JWT['TOKEN_OBTAIN_SERIALIZER']` wskazuje `CustomTokenObtainPairSerializer`. `SPECTACULAR_SETTINGS` definiuje `ENUM_NAME_OVERRIDES` dla pól `status` oraz listę grup (`TAGS`) dokumentacji.
 
 ## 6. Routing
 
@@ -88,11 +90,12 @@ Pozostała konfiguracja `REST_FRAMEWORK`, `SIMPLE_JWT` i `SPECTACULAR_SETTINGS` 
 | Ścieżka | Widok |
 |---|---|
 | `admin/` | Django Admin |
-| `api/token/` | `TokenObtainPairView` |
-| `api/token/refresh/` | `TokenRefreshView` |
-| `api/token/verify/` | `TokenVerifyView` |
+| `api/token/` | `JwtTokenObtainPairView` (podklasa `TokenObtainPairView` z opisem OpenAPI) |
+| `api/token/refresh/` | `JwtTokenRefreshView` |
+| `api/token/verify/` | `JwtTokenVerifyView` |
 | `api/schema/` | `SpectacularAPIView` |
 | `api/docs/` | `SpectacularSwaggerView(url_name='schema')` |
+| `api/redoc/` | `SpectacularRedocView(url_name='schema')` |
 | `tournaments/` | `include('tournaments.urls')` |
 
 ### 6.2. `tournaments/urls.py`
@@ -196,4 +199,4 @@ Format błędów to standard DRF: `{"detail": "..."}` dla błędów ogólnych or
 2. Endpoint jest zgodny z `02_api_contracts.md` (ścieżka, metoda, pola, kody).
 3. Reguły z `03_business_invariants.md` są egzekwowane i przetestowane.
 4. `python manage.py test tournaments` przechodzi.
-5. `python manage.py spectacular --validate` przechodzi bez błędów.
+5. `python manage.py spectacular --validate --fail-on-warn --file schema.yml` przechodzi bez ostrzeżeń, a wygenerowany `schema.yml` jest zapisany w repozytorium. Każda akcja `@action` i widok konta mają polskie `summary`/`description` oraz jawne `responses` dla wszystkich możliwych kodów (wspólne odpowiedzi błędów w `tournaments/openapi.py`).

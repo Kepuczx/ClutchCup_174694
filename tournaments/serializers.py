@@ -544,3 +544,86 @@ class MatchScoreSerializer(serializers.Serializer):
                 'W formacie pucharowym mecz nie może zakończyć się remisem.'
             )
         return attrs
+
+
+class TournamentRegistrationCreatedSerializer(TournamentRegistrationSerializer):
+    slots_left = serializers.SerializerMethodField()
+
+    class Meta(TournamentRegistrationSerializer.Meta):
+        fields = TournamentRegistrationSerializer.Meta.fields + ('slots_left',)
+        read_only_fields = fields
+
+    def get_slots_left(self, obj) -> int:
+        return self.context['slots_left']
+
+
+class TournamentStartResultSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+    status = serializers.ChoiceField(choices=Tournament.Status.choices)
+    cancelled_pending = serializers.IntegerField()
+    matches_created = serializers.IntegerField()
+    byes = serializers.ListField(child=serializers.CharField())
+
+
+class StandingSerializer(serializers.Serializer):
+    team_id = serializers.IntegerField()
+    tag = serializers.CharField()
+    played = serializers.IntegerField()
+    wins = serializers.IntegerField()
+    draws = serializers.IntegerField()
+    losses = serializers.IntegerField()
+    points = serializers.IntegerField()
+    score_for = serializers.IntegerField()
+    score_against = serializers.IntegerField()
+
+
+class MatchReportResultSerializer(MatchSerializer):
+    round_completed = serializers.BooleanField(read_only=True)
+    next_round_created = serializers.BooleanField(read_only=True)
+    tournament_finished = serializers.BooleanField(read_only=True)
+
+    class Meta(MatchSerializer.Meta):
+        fields = MatchSerializer.Meta.fields + (
+            'round_completed', 'next_round_created', 'tournament_finished',
+        )
+        read_only_fields = fields
+
+
+class MoneyStatsSerializer(serializers.Serializer):
+    avg = serializers.CharField(allow_null=True)
+    min = serializers.CharField(allow_null=True)
+    max = serializers.CharField(allow_null=True)
+
+
+class PrizePoolStatsSerializer(MoneyStatsSerializer):
+    total = serializers.CharField(allow_null=True)
+
+
+class RegistrationStatsSerializer(serializers.Serializer):
+    active = serializers.IntegerField()
+    cancelled = serializers.IntegerField()
+
+
+class TopGameSerializer(serializers.Serializer):
+    game = serializers.CharField()
+    tournaments = serializers.IntegerField()
+
+
+class PlatformSummarySerializer(serializers.Serializer):
+    tournaments_total = serializers.IntegerField()
+    tournaments_by_status = serializers.DictField(child=serializers.IntegerField())
+    prize_pool = PrizePoolStatsSerializer()
+    entry_fee = MoneyStatsSerializer()
+    avg_max_teams = serializers.FloatField(allow_null=True)
+    registrations = RegistrationStatsSerializer()
+    top_games = TopGameSerializer(many=True)
+
+
+class TokenPairResponseSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+    access = serializers.CharField()
+    user = TokenUserSerializer()
+
+
+class TokenRefreshResponseSerializer(serializers.Serializer):
+    access = serializers.CharField()

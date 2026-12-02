@@ -3,7 +3,7 @@
 Dokument opisuje wyniki automatycznych testów autoryzacji API ClutchCup. Tabela jest generowana z tych samych danych (`PERMISSION_MATRIX` w [`tournaments/tests.py`](../tournaments/tests.py)), na których działa test `PermissionMatrixApiTests.test_permission_matrix`. Każda komórka to kod HTTP faktycznie zwrócony przez API, sprawdzony asercją.
 
 **Wynik:** 114/114 przypadków zgodnych z oczekiwaniami (19 operacji × 6 ról).
-**Uruchomienie:** `python manage.py test tournaments`: 91 testów, wszystkie zaliczone (2026-11-27).
+**Uruchomienie:** `python manage.py test tournaments`: liczba testów 93, wszystkie zaliczone (2026-12-02).
 
 ## Legenda
 

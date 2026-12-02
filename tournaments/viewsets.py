@@ -4,7 +4,6 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q, ProtectedError, Sum
 from django.utils import timezone
-from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -25,6 +24,14 @@ from .models import (
     Tournament,
     TournamentRegistration,
 )
+from .openapi import (
+    NOT_FOUND,
+    TOURNAMENT_OWNER_ONLY,
+    UNAUTHORIZED,
+    conflict,
+    detail_response,
+    validation_response,
+)
 from .permissions import (
     IsAdminOrReadOnly,
     IsOrganizerOrReadOnly,
@@ -35,16 +42,20 @@ from .permissions import (
 )
 from .serializers import (
     GameSerializer,
+    MatchReportResultSerializer,
     MatchScoreSerializer,
     MatchSerializer,
     RegistrationCancelSerializer,
+    StandingSerializer,
     TagSerializer,
     TeamListSerializer,
     TeamModelSerializer,
     TournamentListSerializer,
     TournamentModelSerializer,
     TournamentRegistrationCreateSerializer,
+    TournamentRegistrationCreatedSerializer,
     TournamentRegistrationSerializer,
+    TournamentStartResultSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -159,6 +170,7 @@ class ActionPermissionsMixin:
         return [permission() for permission in classes]
 
 
+@extend_schema(tags=['Gry'])
 class GameViewSet(viewsets.ModelViewSet):
     permission_classes = (IsAdminOrReadOnly,)
     queryset = Game.objects.annotate(tournaments_count=Count('tournaments', distinct=True))
@@ -174,6 +186,7 @@ class GameViewSet(viewsets.ModelViewSet):
             raise ConflictError('Nie można usunąć gry, do której przypisano turnieje.')
 
 
+@extend_schema(tags=['Tagi'])
 class TagViewSet(viewsets.ModelViewSet):
     permission_classes = (IsAdminOrReadOnly,)
     queryset = Tag.objects.all()
@@ -182,6 +195,7 @@ class TagViewSet(viewsets.ModelViewSet):
     ordering_fields = ('name',)
 
 
+@extend_schema(tags=['Drużyny'])
 class TeamViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
     permission_classes = (IsAuthenticatedOrReadOnly,)
     action_permissions = {
@@ -214,6 +228,7 @@ class TeamViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
             raise ConflictError('Nie można usunąć drużyny, która uczestniczyła w turniejach.')
 
 
+@extend_schema(tags=['Turnieje'])
 class TournamentViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
     permission_classes = (IsAuthenticatedOrReadOnly,)
     action_permissions = {
@@ -298,7 +313,15 @@ class TournamentViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
             raise ConflictError('Można usunąć wyłącznie turniej w statusie szkicu.')
         instance.delete()
 
-    @extend_schema(responses=TournamentListSerializer(many=True))
+    @extend_schema(
+        summary='Nadchodzące turnieje',
+        description=(
+            'Opublikowane turnieje, które jeszcze się nie rozpoczęły: zapowiedzi (`draft`) '
+            'i turnieje z otwartymi zapisami (`open`), posortowane po dacie rozpoczęcia. '
+            'Obsługuje te same filtry, wyszukiwanie i paginację (`page`, `page_size`) co lista.'
+        ),
+        responses={200: TournamentListSerializer(many=True)},
+    )
     @action(detail=False, methods=['get'])
     def upcoming(self, request):
         queryset = self.filter_queryset(self.get_queryset()).filter(
@@ -310,7 +333,26 @@ class TournamentViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
 
-    @extend_schema(request=None, responses=TournamentModelSerializer)
+    @extend_schema(
+        summary='Otwarcie zapisów',
+        description=(
+            'Przejście `draft → open` z automatyczną publikacją turnieju (INV-08). '
+            'Wymaga zweryfikowanego organizatora i terminu zapisów w przyszłości.'
+        ),
+        request=None,
+        responses={
+            200: TournamentModelSerializer,
+            401: UNAUTHORIZED,
+            403: TOURNAMENT_OWNER_ONLY,
+            404: NOT_FOUND,
+            409: conflict(
+                'zły status, miniony termin zapisów lub niezweryfikowany organizator.',
+                'Operacja niedozwolona dla turnieju w statusie „Zapisy otwarte”.',
+                'Nie można otworzyć zapisów – termin zapisów już minął.',
+                'Tylko zweryfikowany organizator może otworzyć zapisy.',
+            ),
+        },
+    )
     @action(detail=True, methods=['post'], url_path='open-registration')
     def open_registration(self, request, pk=None):
         instance = self.get_object()
@@ -329,8 +371,39 @@ class TournamentViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
         return Response(TournamentModelSerializer(tournament).data)
 
     @extend_schema(
+        summary='Zgłoszenie drużyny do turnieju',
+        description=(
+            'Kapitan zgłasza swoją drużynę. Operacja działa w `transaction.atomic()` z blokadą '
+            '`select_for_update()` na turnieju, więc limit `max_teams` nie może zostać '
+            'przekroczony nawet przy równoległych żądaniach (INV-01). Sprawdzenia: okno zapisów '
+            '(INV-02), rozmiar składu względem `game.team_size` (INV-03), unikalność zawodników '
+            '(INV-04), brak ponownej rejestracji (INV-07) i konflikt interesów (INV-12). '
+            'Nowe zgłoszenie ma status `pending`.'
+        ),
         request=TournamentRegistrationCreateSerializer,
-        responses={201: TournamentRegistrationSerializer},
+        responses={
+            201: TournamentRegistrationCreatedSerializer,
+            400: validation_response(
+                'Nieistniejąca drużyna, zły rozmiar składu lub organizator w składzie.',
+                ('Zły rozmiar składu', {'team': [
+                    'Drużyna musi liczyć od 5 do 7 zawodników (gra Counter-Strike 2 wymaga '
+                    'składu 5-osobowego), a liczy 4.'
+                ]}),
+            ),
+            401: UNAUTHORIZED,
+            403: detail_response(
+                'Zgłaszający nie jest kapitanem wskazanej drużyny.',
+                ('Nie kapitan', 'Tylko kapitan drużyny może zgłosić ją do turnieju.'),
+            ),
+            404: NOT_FOUND,
+            409: conflict(
+                'zapisy zamknięte, duplikat, kolizja zawodników lub brak miejsc.',
+                'Zapisy do tego turnieju nie są otwarte.',
+                'Termin zapisów do tego turnieju minął.',
+                'Ta drużyna jest już zgłoszona do tego turnieju.',
+                'Brak wolnych miejsc – turniej osiągnął limit 16 drużyn.',
+            ),
+        },
     )
     @action(detail=True, methods=['post'])
     def register(self, request, pk=None):
@@ -345,9 +418,10 @@ class TournamentViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
                 registration, slots_left = self._register_team(instance.pk, team)
         except IntegrityError:
             raise ConflictError(MSG_DUPLICATE_REGISTRATION)
-        data = TournamentRegistrationSerializer(registration).data
-        data['slots_left'] = slots_left
-        return Response(data, status=status.HTTP_201_CREATED)
+        serializer = TournamentRegistrationCreatedSerializer(
+            registration, context={'slots_left': slots_left}
+        )
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     def _register_team(self, tournament_pk, team):
         tournament = lock_tournament(tournament_pk)
@@ -375,7 +449,28 @@ class TournamentViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
         )
         return registration, tournament.max_teams - active - 1
 
-    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
+    @extend_schema(
+        summary='Start turnieju',
+        description=(
+            'Przejście `open → ongoing` (INV-09): anuluje zgłoszenia `pending` i generuje mecze. '
+            'W formacie `single_elimination` tworzy 1. rundę drabinki z wolnymi losami, '
+            'a w `round_robin` cały terminarz algorytmem kołowym. Wymaga zakończonych zapisów '
+            'lub kompletu potwierdzonych drużyn oraz co najmniej 2 potwierdzonych drużyn.'
+        ),
+        request=None,
+        responses={
+            200: TournamentStartResultSerializer,
+            401: UNAUTHORIZED,
+            403: TOURNAMENT_OWNER_ONLY,
+            404: NOT_FOUND,
+            409: conflict(
+                'zły status, trwające zapisy lub za mało potwierdzonych drużyn.',
+                'Turniej można rozpocząć po zakończeniu zapisów lub po zapełnieniu wszystkich '
+                'miejsc potwierdzonymi drużynami.',
+                'Do rozpoczęcia turnieju potrzebne są co najmniej 2 potwierdzone drużyny.',
+            ),
+        },
+    )
     @action(detail=True, methods=['post'])
     def start(self, request, pk=None):
         instance = self.get_object()
@@ -415,15 +510,22 @@ class TournamentViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
             Match.objects.bulk_create(matches)
             tournament.status = Status.ONGOING
             tournament.save(update_fields=['status'])
-        return Response({
+        return Response(TournamentStartResultSerializer({
             'detail': 'Turniej został rozpoczęty.',
             'status': tournament.status,
             'cancelled_pending': cancelled_pending,
             'matches_created': len(matches),
             'byes': [team.tag for team in byes],
-        })
+        }).data)
 
-    @extend_schema(responses=TournamentRegistrationSerializer(many=True))
+    @extend_schema(
+        summary='Zgłoszenia do turnieju',
+        description=(
+            'Organizator turnieju widzi wszystkie zgłoszenia, pozostali użytkownicy tylko '
+            'potwierdzone (`confirmed`). Lista jest paginowana.'
+        ),
+        responses={200: TournamentRegistrationSerializer(many=True), 404: NOT_FOUND},
+    )
     @action(detail=True, methods=['get'])
     def registrations(self, request, pk=None):
         tournament = self.get_object()
@@ -434,8 +536,16 @@ class TournamentViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
 
-    @extend_schema(responses=OpenApiTypes.OBJECT)
-    @action(detail=True, methods=['get'])
+    @extend_schema(
+        summary='Tabela wyników turnieju',
+        description=(
+            'Tabela liczona agregacją `Count`/`Sum` po rozegranych meczach. Punktacja: '
+            'wygrana 3, remis 1, porażka 0. Sortowanie: punkty, bilans, skrót drużyny. '
+            'Turniej bez meczów zwraca pustą listę. Lista nie jest paginowana.'
+        ),
+        responses={200: StandingSerializer(many=True), 404: NOT_FOUND},
+    )
+    @action(detail=True, methods=['get'], pagination_class=None)
     def standings(self, request, pk=None):
         tournament = self.get_object()
         if not tournament.matches.exists():
@@ -469,9 +579,10 @@ class TournamentViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
             table.values(),
             key=lambda e: (-e['points'], -(e['score_for'] - e['score_against']), e['tag']),
         )
-        return Response(ranking)
+        return Response(StandingSerializer(ranking, many=True).data)
 
 
+@extend_schema(tags=['Zgłoszenia'])
 class TournamentRegistrationViewSet(
     ActionPermissionsMixin,
     mixins.ListModelMixin,
@@ -511,7 +622,32 @@ class TournamentRegistrationViewSet(
             return RegistrationCancelSerializer
         return TournamentRegistrationSerializer
 
-    @extend_schema(request=None, responses=TournamentRegistrationSerializer)
+    @extend_schema(
+        summary='Potwierdzenie zgłoszenia',
+        description=(
+            'Przejście `pending → confirmed` w transakcji z blokadą turnieju. Skład drużyny '
+            'jest walidowany ponownie (INV-03, INV-04, INV-12), bo mógł się zmienić od zgłoszenia.'
+        ),
+        request=None,
+        responses={
+            200: TournamentRegistrationSerializer,
+            400: validation_response(
+                'Skład drużyny nie spełnia już wymagań turnieju.',
+                ('Za mały skład', {'team': [
+                    'Drużyna musi liczyć od 5 do 7 zawodników (gra Counter-Strike 2 wymaga '
+                    'składu 5-osobowego), a liczy 3.'
+                ]}),
+            ),
+            401: UNAUTHORIZED,
+            403: TOURNAMENT_OWNER_ONLY,
+            404: NOT_FOUND,
+            409: conflict(
+                'turniej nie przyjmuje zgłoszeń, zgłoszenie nie oczekuje lub kolizja zawodników.',
+                'Zgłoszenia można potwierdzać tylko w trakcie zapisów.',
+                'Można potwierdzić tylko oczekujące zgłoszenie.',
+            ),
+        },
+    )
     @action(detail=True, methods=['post'])
     def confirm(self, request, pk=None):
         instance = self.get_object()
@@ -532,7 +668,34 @@ class TournamentRegistrationViewSet(
         registration.tournament = tournament
         return Response(TournamentRegistrationSerializer(registration).data)
 
-    @extend_schema(request=RegistrationCancelSerializer, responses=TournamentRegistrationSerializer)
+    @extend_schema(
+        summary='Anulowanie zgłoszenia',
+        description=(
+            'Reguły czasowe INV-06: kapitan anuluje zgłoszenie `pending` do startu turnieju, '
+            'a `confirmed` najpóźniej 24 godziny przed `start_date`. Organizator może anulować '
+            'każde aktywne zgłoszenie do startu turnieju. Anulowanie jest ostateczne (INV-07). '
+            'Zwykłe `DELETE` na zgłoszeniu zwraca 405.'
+        ),
+        request=RegistrationCancelSerializer,
+        responses={
+            200: TournamentRegistrationSerializer,
+            400: validation_response('Zbyt długie uzasadnienie (`reason`, maks. 200 znaków).'),
+            401: UNAUTHORIZED,
+            403: detail_response(
+                'Użytkownik nie jest kapitanem zgłoszonej drużyny ani organizatorem turnieju.',
+                ('Obca strona', 'Tylko kapitan zgłoszonej drużyny lub organizator turnieju '
+                                'może anulować to zgłoszenie.'),
+            ),
+            404: NOT_FOUND,
+            409: conflict(
+                'zgłoszenie już anulowane, turniej rozpoczęty lub minął termin 24 h.',
+                'To zgłoszenie zostało już anulowane.',
+                'Nie można anulować zgłoszenia po rozpoczęciu turnieju.',
+                'Potwierdzone zgłoszenie można anulować najpóźniej 24 godziny przed '
+                'rozpoczęciem turnieju. Skontaktuj się z organizatorem.',
+            ),
+        },
+    )
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
         instance = self.get_object()
@@ -570,6 +733,7 @@ class TournamentRegistrationViewSet(
         return Response(TournamentRegistrationSerializer(registration).data)
 
 
+@extend_schema(tags=['Mecze'])
 class MatchViewSet(ActionPermissionsMixin, viewsets.ReadOnlyModelViewSet):
     permission_classes = (IsAuthenticatedOrReadOnly,)
     action_permissions = {'report_score': (IsAuthenticated, IsTournamentOwner)}
@@ -586,7 +750,32 @@ class MatchViewSet(ActionPermissionsMixin, viewsets.ReadOnlyModelViewSet):
             return MatchScoreSerializer
         return MatchSerializer
 
-    @extend_schema(request=MatchScoreSerializer, responses=OpenApiTypes.OBJECT)
+    @extend_schema(
+        summary='Raport wyniku meczu',
+        description=(
+            'Zapisuje wynik i zwycięzcę (INV-11). W `single_elimination` remis jest niedozwolony, '
+            'a po zakończeniu rundy system sam tworzy kolejną rundę. Po ostatnim meczu turniej '
+            'przechodzi w status `finished`. Wynik jest niezmienny.'
+        ),
+        request=MatchScoreSerializer,
+        responses={
+            200: MatchReportResultSerializer,
+            400: validation_response(
+                'Wynik ujemny lub remis w formacie pucharowym.',
+                ('Remis w pucharze', {'non_field_errors': [
+                    'W formacie pucharowym mecz nie może zakończyć się remisem.'
+                ]}),
+            ),
+            401: UNAUTHORIZED,
+            403: TOURNAMENT_OWNER_ONLY,
+            404: NOT_FOUND,
+            409: conflict(
+                'turniej nie trwa lub wynik został już wprowadzony.',
+                'Wyniki można wprowadzać tylko w trwającym turnieju.',
+                'Wynik tego meczu został już wprowadzony.',
+            ),
+        },
+    )
     @action(detail=True, methods=['post'], url_path='report-score')
     def report_score(self, request, pk=None):
         instance = self.get_object()
@@ -612,7 +801,9 @@ class MatchViewSet(ActionPermissionsMixin, viewsets.ReadOnlyModelViewSet):
             match.completed_at = timezone.now()
             match.save()
             progress = self._advance_tournament(tournament, match.round_number)
-        return Response({**MatchSerializer(match).data, **progress})
+        for key, value in progress.items():
+            setattr(match, key, value)
+        return Response(MatchReportResultSerializer(match).data)
 
     def _advance_tournament(self, tournament, round_number):
         progress = {

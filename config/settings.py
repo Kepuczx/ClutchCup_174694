@@ -151,8 +151,7 @@ REST_FRAMEWORK = {
         'rest_framework.filters.SearchFilter',
         'rest_framework.filters.OrderingFilter',
     ),
-    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
-    'PAGE_SIZE': 10,
+    'DEFAULT_PAGINATION_CLASS': 'tournaments.pagination.StandardResultsSetPagination',
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
 
@@ -167,6 +166,17 @@ SPECTACULAR_SETTINGS = {
     'DESCRIPTION': 'REST API do organizacji i zarządzania turniejami esportowymi.',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
+    'TAGS': [
+        {'name': 'Uwierzytelnianie', 'description': 'Tokeny JWT: logowanie, odświeżanie i weryfikacja.'},
+        {'name': 'Konto', 'description': 'Rejestracja konta, profil zalogowanego użytkownika i zmiana hasła.'},
+        {'name': 'Turnieje', 'description': 'Turnieje, zapisy drużyn, start i tabela wyników.'},
+        {'name': 'Zgłoszenia', 'description': 'Zgłoszenia drużyn: podgląd, potwierdzanie i anulowanie.'},
+        {'name': 'Mecze', 'description': 'Mecze turniejowe i raportowanie wyników.'},
+        {'name': 'Drużyny', 'description': 'Drużyny i ich składy.'},
+        {'name': 'Gry', 'description': 'Słownik gier (zapis tylko dla administratora).'},
+        {'name': 'Tagi', 'description': 'Słownik tagów turniejów (zapis tylko dla administratora).'},
+        {'name': 'Statystyki', 'description': 'Agregaty platformy.'},
+    ],
     'ENUM_NAME_OVERRIDES': {
         'TournamentStatusEnum': 'tournaments.models.Tournament.Status',
         'RegistrationStatusEnum': 'tournaments.models.TournamentRegistration.Status',

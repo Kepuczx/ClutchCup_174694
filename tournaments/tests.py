@@ -1284,3 +1284,43 @@ class PermissionMatrixApiTests(ApiTestBase):
         self.assertEqual(self.objects['startable'].status, Tournament.Status.OPEN)
         self.assertEqual(self.tournament.title, 'ClutchCup Winter')
         self.assertEqual(self.objects['match'].status, Match.Status.SCHEDULED)
+
+
+class PaginationApiTests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        Tag.objects.bulk_create(Tag(name=f'tag{i:02d}', slug=f'tag{i:02d}') for i in range(60))
+
+    def test_page_size_query_param_and_max_page_size(self):
+        tags_url = url('tag-list')
+        response = self.client.get(tags_url)
+        self.assertEqual((response.data['count'], len(response.data['results'])), (60, 10))
+
+        response = self.client.get(tags_url, {'page_size': 25, 'page': 2})
+        self.assertEqual(len(response.data['results']), 25)
+        self.assertEqual(response.data['results'][0]['name'], 'tag25')
+        self.assertIn('page_size=25', response.data['next'])
+
+        response = self.client.get(tags_url, {'page_size': 500})
+        self.assertEqual(len(response.data['results']), 50)
+
+        response = self.client.get(tags_url, {'page_size': 'abc'})
+        self.assertEqual(len(response.data['results']), 10)
+
+        response = self.client.get(tags_url, {'page_size': 50, 'page': 3})
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class ApiDocumentationTests(APITestCase):
+    def test_schema_swagger_and_redoc_are_public(self):
+        response = self.client.get(reverse('schema'))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn(b'openapi: 3.0', response.content)
+        self.assertIn('/tournaments/api/v1/tournaments/{id}/register/', response.content.decode())
+
+        for name, marker in (('swagger-ui', b'swagger-ui'), ('redoc', b'redoc')):
+            with self.subTest(view=name):
+                response = self.client.get(reverse(name))
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertTrue(response['Content-Type'].startswith('text/html'))
+                self.assertIn(marker, response.content.lower())

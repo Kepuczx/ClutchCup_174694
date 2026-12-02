@@ -1,0 +1,3766 @@
+openapi: 3.0.3
+info:
+  title: ClutchCup Esports API
+  version: 1.0.0
+  description: REST API do organizacji i zarządzania turniejami esportowymi.
+paths:
+  /api/token/:
+    post:
+      operationId: api_token_create
+      description: 'Zwraca token `access` (60 min) i `refresh` (7 dni) oraz dane użytkownika.
+        Ładunek tokenu zawiera dodatkowe claims: `username`, `email` i `role` (`organizer`,
+        `player` albo `null` dla konta bez profilu).'
+      summary: Logowanie (para tokenów JWT)
+      tags:
+      - Uwierzytelnianie
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomTokenObtainPair'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CustomTokenObtainPair'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CustomTokenObtainPair'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPairResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                BrakHasła:
+                  value:
+                    password:
+                    - To pole jest wymagane.
+                  summary: Brak hasła
+          description: 'Brak loginu lub hasła. Treść: słownik `{"<pole>": ["komunikat"]}`
+            lub `{"non_field_errors": ["komunikat"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                BłędneDane:
+                  value:
+                    detail: Nie znaleziono aktywnego konta dla podanych danych uwierzytelniających
+                  summary: Błędne dane
+          description: Błędny login lub hasło albo nieaktywne konto.
+  /api/token/refresh/:
+    post:
+      operationId: api_token_refresh_create
+      description: Wymienia ważny token `refresh` na nowy token `access` z tymi samymi
+        claims.
+      summary: Odświeżenie tokenu access
+      tags:
+      - Uwierzytelnianie
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenRefresh'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenRefresh'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TokenRefresh'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenRefreshResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Brak pola `refresh`. Treść: słownik `{"<pole>": ["komunikat"]}`
+            lub `{"non_field_errors": ["komunikat"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+  /api/token/verify/:
+    post:
+      operationId: api_token_verify_create
+      description: 'Sprawdza podpis i ważność tokenu (`access` lub `refresh`). Ważny
+        token: `{}`.'
+      summary: Weryfikacja tokenu
+      tags:
+      - Uwierzytelnianie
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenVerify'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenVerify'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TokenVerify'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Token jest ważny (pusta odpowiedź `{}`).
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                BrakPola:
+                  value:
+                    token:
+                    - To pole jest wymagane.
+                  summary: Brak pola
+          description: 'Brak wymaganego pola w treści żądania. Treść: słownik `{"<pole>":
+            ["komunikat"]}` lub `{"non_field_errors": ["komunikat"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+  /tournaments/api/change-password/:
+    post:
+      operationId: tournaments_api_change_password_create
+      description: Wymaga podania aktualnego hasła. Nowe hasło przechodzi przez walidatory
+        Django. Wydane wcześniej tokeny JWT pozostają ważne do wygaśnięcia.
+      summary: Zmiana hasła
+      tags:
+      - Konto
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePassword'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ChangePassword'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ChangePassword'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                Sukces:
+                  value:
+                    detail: Hasło zostało zmienione.
+          description: Hasło zostało zmienione.
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                ZłeHasło:
+                  value:
+                    old_password:
+                    - Aktualne hasło jest nieprawidłowe.
+                  summary: Złe hasło
+          description: 'Błędne aktualne hasło, różne nowe hasła lub za słabe nowe
+            hasło. Treść: słownik `{"<pole>": ["komunikat"]}` lub `{"non_field_errors":
+            ["komunikat"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+  /tournaments/api/me/:
+    get:
+      operationId: tournaments_api_me_retrieve
+      description: Dane konta i profilu oraz identyfikatory drużyn użytkownika.
+      summary: Profil zalogowanego użytkownika
+      tags:
+      - Konto
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUserProfile'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                BrakProfilu:
+                  value:
+                    detail: To konto nie ma profilu użytkownika.
+                  summary: Brak profilu
+          description: Konto nie ma profilu użytkownika (np. utworzone przez `createsuperuser`).
+    patch:
+      operationId: tournaments_api_me_partial_update
+      description: Zapisywalne są tylko `email`, `nickname` i `steam_id`. Wartości
+        pól tylko do odczytu (np. `role`, `is_verified`) są ignorowane. `PUT` nie
+        jest obsługiwany (405).
+      summary: Częściowa aktualizacja profilu
+      tags:
+      - Konto
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCurrentUserProfile'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCurrentUserProfile'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCurrentUserProfile'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUserProfile'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                ZajętyPseudonim:
+                  value:
+                    nickname:
+                    - Ten pseudonim jest już zajęty.
+                  summary: Zajęty pseudonim
+          description: 'Zajęty pseudonim lub SteamID albo niepoprawny format. Treść:
+            słownik `{"<pole>": ["komunikat"]}` lub `{"non_field_errors": ["komunikat"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                BrakProfilu:
+                  value:
+                    detail: To konto nie ma profilu użytkownika.
+                  summary: Brak profilu
+          description: Konto nie ma profilu użytkownika (np. utworzone przez `createsuperuser`).
+  /tournaments/api/register/:
+    post:
+      operationId: tournaments_api_register_create
+      description: Tworzy konto `User` i profil `UserProfile` w jednej transakcji.
+        Rola (`organizer` lub `player`) jest wybierana tylko tutaj i później nie da
+        się jej zmienić przez API. Hasło przechodzi przez walidatory Django (`AUTH_PASSWORD_VALIDATORS`).
+      summary: Rejestracja konta
+      tags:
+      - Konto
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserRegister'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserRegister'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UserRegister'
+        required: true
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserRegister'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                HasłaRóżne:
+                  value:
+                    password2:
+                    - Hasła nie są identyczne.
+                  summary: Hasła różne
+                ZajętyLogin:
+                  value:
+                    username:
+                    - Ta nazwa użytkownika jest już zajęta.
+                  summary: Zajęty login
+          description: 'Zajęta nazwa użytkownika lub pseudonim, różne hasła albo za
+            słabe hasło. Treść: słownik `{"<pole>": ["komunikat"]}` lub `{"non_field_errors":
+            ["komunikat"]}`.'
+  /tournaments/api/v1/games/:
+    get:
+      operationId: tournaments_api_v1_games_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: team_size
+        schema:
+          type: integer
+      - in: query
+        name: team_size_max
+        schema:
+          type: integer
+      - in: query
+        name: team_size_min
+        schema:
+          type: integer
+      tags:
+      - Gry
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGameList'
+          description: ''
+    post:
+      operationId: tournaments_api_v1_games_create
+      tags:
+      - Gry
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Game'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Game'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Game'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Game'
+          description: ''
+  /tournaments/api/v1/games/{id}/:
+    get:
+      operationId: tournaments_api_v1_games_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this gra.
+        required: true
+      tags:
+      - Gry
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Game'
+          description: ''
+    put:
+      operationId: tournaments_api_v1_games_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this gra.
+        required: true
+      tags:
+      - Gry
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Game'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Game'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Game'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Game'
+          description: ''
+    patch:
+      operationId: tournaments_api_v1_games_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this gra.
+        required: true
+      tags:
+      - Gry
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedGame'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedGame'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedGame'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Game'
+          description: ''
+    delete:
+      operationId: tournaments_api_v1_games_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this gra.
+        required: true
+      tags:
+      - Gry
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /tournaments/api/v1/matches/:
+    get:
+      operationId: tournaments_api_v1_matches_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: round_max
+        schema:
+          type: integer
+      - in: query
+        name: round_min
+        schema:
+          type: integer
+      - in: query
+        name: round_number
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - completed
+          - scheduled
+        description: |-
+          * `scheduled` - Zaplanowany
+          * `completed` - Rozegrany
+      - in: query
+        name: team
+        schema:
+          type: number
+      - in: query
+        name: tournament
+        schema:
+          type: integer
+      tags:
+      - Mecze
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMatchList'
+          description: ''
+  /tournaments/api/v1/matches/{id}/:
+    get:
+      operationId: tournaments_api_v1_matches_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this mecz.
+        required: true
+      tags:
+      - Mecze
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Match'
+          description: ''
+  /tournaments/api/v1/matches/{id}/report-score/:
+    post:
+      operationId: tournaments_api_v1_matches_report_score_create
+      description: Zapisuje wynik i zwycięzcę (INV-11). W `single_elimination` remis
+        jest niedozwolony, a po zakończeniu rundy system sam tworzy kolejną rundę.
+        Po ostatnim meczu turniej przechodzi w status `finished`. Wynik jest niezmienny.
+      summary: Raport wyniku meczu
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this mecz.
+        required: true
+      tags:
+      - Mecze
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchScore'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MatchScore'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MatchScore'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchReportResult'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                RemisWPucharze:
+                  value:
+                    non_field_errors:
+                    - W formacie pucharowym mecz nie może zakończyć się remisem.
+                  summary: Remis w pucharze
+          description: 'Wynik ujemny lub remis w formacie pucharowym. Treść: słownik
+            `{"<pole>": ["komunikat"]}` lub `{"non_field_errors": ["komunikat"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieOrganizator:
+                  value:
+                    detail: Tylko organizator tego turnieju może wykonać tę operację.
+                  summary: Nie organizator
+          description: Operacja zastrzeżona dla organizatora turnieju (lub administratora).
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieZnaleziono:
+                  value:
+                    detail: Nie znaleziono.
+                  summary: Nie znaleziono
+          description: Obiekt nie istnieje albo jest niewidoczny dla bieżącego użytkownika.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                WynikiMożnaWprowadzaćTylkoWTrwającymTurnieju:
+                  value:
+                    detail: Wyniki można wprowadzać tylko w trwającym turnieju.
+                  summary: Wyniki można wprowadzać tylko w trwającym turnieju
+                WynikTegoMeczuZostałJużWprowadzony:
+                  value:
+                    detail: Wynik tego meczu został już wprowadzony.
+                  summary: Wynik tego meczu został już wprowadzony
+          description: 'Konflikt ze stanem zasobu: turniej nie trwa lub wynik został
+            już wprowadzony.'
+  /tournaments/api/v1/registrations/:
+    get:
+      operationId: tournaments_api_v1_registrations_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: registered_after
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: registered_before
+        schema:
+          type: string
+          format: date-time
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - cancelled
+          - confirmed
+          - pending
+        description: |-
+          * `pending` - Oczekujące
+          * `confirmed` - Potwierdzone
+          * `cancelled` - Anulowane
+      - in: query
+        name: team
+        schema:
+          type: integer
+      - in: query
+        name: tournament
+        schema:
+          type: integer
+      tags:
+      - Zgłoszenia
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTournamentRegistrationList'
+          description: ''
+  /tournaments/api/v1/registrations/{id}/:
+    get:
+      operationId: tournaments_api_v1_registrations_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this zgłoszenie.
+        required: true
+      tags:
+      - Zgłoszenia
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentRegistration'
+          description: ''
+  /tournaments/api/v1/registrations/{id}/cancel/:
+    post:
+      operationId: tournaments_api_v1_registrations_cancel_create
+      description: 'Reguły czasowe INV-06: kapitan anuluje zgłoszenie `pending` do
+        startu turnieju, a `confirmed` najpóźniej 24 godziny przed `start_date`. Organizator
+        może anulować każde aktywne zgłoszenie do startu turnieju. Anulowanie jest
+        ostateczne (INV-07). Zwykłe `DELETE` na zgłoszeniu zwraca 405.'
+      summary: Anulowanie zgłoszenia
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this zgłoszenie.
+        required: true
+      tags:
+      - Zgłoszenia
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegistrationCancel'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RegistrationCancel'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RegistrationCancel'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentRegistration'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: 'Zbyt długie uzasadnienie (`reason`, maks. 200 znaków). Treść:
+            słownik `{"<pole>": ["komunikat"]}` lub `{"non_field_errors": ["komunikat"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                ObcaStrona:
+                  value:
+                    detail: Tylko kapitan zgłoszonej drużyny lub organizator turnieju
+                      może anulować to zgłoszenie.
+                  summary: Obca strona
+          description: Użytkownik nie jest kapitanem zgłoszonej drużyny ani organizatorem
+            turnieju.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieZnaleziono:
+                  value:
+                    detail: Nie znaleziono.
+                  summary: Nie znaleziono
+          description: Obiekt nie istnieje albo jest niewidoczny dla bieżącego użytkownika.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                ToZgłoszenieZostałoJużAnulowane:
+                  value:
+                    detail: To zgłoszenie zostało już anulowane.
+                  summary: To zgłoszenie zostało już anulowane
+                NieMożnaAnulowaćZgłoszeniaPoRozpoczęciuTurnieju:
+                  value:
+                    detail: Nie można anulować zgłoszenia po rozpoczęciu turnieju.
+                  summary: Nie można anulować zgłoszenia po rozpoczęciu turnieju
+                PotwierdzoneZgłoszenieMożnaAnulowaćNajpóźniej24Godziny:
+                  value:
+                    detail: Potwierdzone zgłoszenie można anulować najpóźniej 24 godziny
+                      przed rozpoczęciem turnieju. Skontaktuj się z organizatorem.
+                  summary: Potwierdzone zgłoszenie można anulować najpóźniej 24 godziny
+          description: 'Konflikt ze stanem zasobu: zgłoszenie już anulowane, turniej
+            rozpoczęty lub minął termin 24 h.'
+  /tournaments/api/v1/registrations/{id}/confirm/:
+    post:
+      operationId: tournaments_api_v1_registrations_confirm_create
+      description: Przejście `pending → confirmed` w transakcji z blokadą turnieju.
+        Skład drużyny jest walidowany ponownie (INV-03, INV-04, INV-12), bo mógł się
+        zmienić od zgłoszenia.
+      summary: Potwierdzenie zgłoszenia
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this zgłoszenie.
+        required: true
+      tags:
+      - Zgłoszenia
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentRegistration'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                ZaMałySkład:
+                  value:
+                    team:
+                    - Drużyna musi liczyć od 5 do 7 zawodników (gra Counter-Strike
+                      2 wymaga składu 5-osobowego), a liczy 3.
+                  summary: Za mały skład
+          description: 'Skład drużyny nie spełnia już wymagań turnieju. Treść: słownik
+            `{"<pole>": ["komunikat"]}` lub `{"non_field_errors": ["komunikat"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieOrganizator:
+                  value:
+                    detail: Tylko organizator tego turnieju może wykonać tę operację.
+                  summary: Nie organizator
+          description: Operacja zastrzeżona dla organizatora turnieju (lub administratora).
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieZnaleziono:
+                  value:
+                    detail: Nie znaleziono.
+                  summary: Nie znaleziono
+          description: Obiekt nie istnieje albo jest niewidoczny dla bieżącego użytkownika.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                ZgłoszeniaMożnaPotwierdzaćTylkoWTrakcieZapisów:
+                  value:
+                    detail: Zgłoszenia można potwierdzać tylko w trakcie zapisów.
+                  summary: Zgłoszenia można potwierdzać tylko w trakcie zapisów
+                MożnaPotwierdzićTylkoOczekująceZgłoszenie:
+                  value:
+                    detail: Można potwierdzić tylko oczekujące zgłoszenie.
+                  summary: Można potwierdzić tylko oczekujące zgłoszenie
+          description: 'Konflikt ze stanem zasobu: turniej nie przyjmuje zgłoszeń,
+            zgłoszenie nie oczekuje lub kolizja zawodników.'
+  /tournaments/api/v1/summary/:
+    get:
+      operationId: tournaments_api_v1_summary_retrieve
+      description: Agregaty ORM (`Count`, `Sum`, `Avg`, `Min`, `Max`) liczone wyłącznie
+        dla opublikowanych turniejów. Kwoty są stringami z dwoma miejscami po przecinku.
+        Dla pustej bazy kwoty i średnie mają wartość `null`, a liczniki `0`.
+      summary: Statystyki platformy
+      tags:
+      - Statystyki
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformSummary'
+          description: ''
+  /tournaments/api/v1/tags/:
+    get:
+      operationId: tournaments_api_v1_tags_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - Tagi
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTagList'
+          description: ''
+    post:
+      operationId: tournaments_api_v1_tags_create
+      tags:
+      - Tagi
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Tag'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Tag'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Tag'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tag'
+          description: ''
+  /tournaments/api/v1/tags/{id}/:
+    get:
+      operationId: tournaments_api_v1_tags_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this tag.
+        required: true
+      tags:
+      - Tagi
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tag'
+          description: ''
+    put:
+      operationId: tournaments_api_v1_tags_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this tag.
+        required: true
+      tags:
+      - Tagi
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Tag'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Tag'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Tag'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tag'
+          description: ''
+    patch:
+      operationId: tournaments_api_v1_tags_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this tag.
+        required: true
+      tags:
+      - Tagi
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTag'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedTag'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedTag'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tag'
+          description: ''
+    delete:
+      operationId: tournaments_api_v1_tags_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this tag.
+        required: true
+      tags:
+      - Tagi
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /tournaments/api/v1/teams/:
+    get:
+      operationId: tournaments_api_v1_teams_list
+      parameters:
+      - in: query
+        name: captain
+        schema:
+          type: integer
+      - in: query
+        name: created_after
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: created_before
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: member
+        schema:
+          type: integer
+      - in: query
+        name: members_max
+        schema:
+          type: number
+      - in: query
+        name: members_min
+        schema:
+          type: number
+      - in: query
+        name: name
+        schema:
+          type: string
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: tag
+        schema:
+          type: string
+      tags:
+      - Drużyny
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTeamListList'
+          description: ''
+    post:
+      operationId: tournaments_api_v1_teams_create
+      tags:
+      - Drużyny
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamModel'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TeamModel'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TeamModel'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamModel'
+          description: ''
+  /tournaments/api/v1/teams/{id}/:
+    get:
+      operationId: tournaments_api_v1_teams_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this drużyna.
+        required: true
+      tags:
+      - Drużyny
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamModel'
+          description: ''
+    put:
+      operationId: tournaments_api_v1_teams_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this drużyna.
+        required: true
+      tags:
+      - Drużyny
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamModel'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TeamModel'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TeamModel'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamModel'
+          description: ''
+    patch:
+      operationId: tournaments_api_v1_teams_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this drużyna.
+        required: true
+      tags:
+      - Drużyny
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTeamModel'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedTeamModel'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedTeamModel'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamModel'
+          description: ''
+    delete:
+      operationId: tournaments_api_v1_teams_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this drużyna.
+        required: true
+      tags:
+      - Drużyny
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /tournaments/api/v1/tournaments/:
+    get:
+      operationId: tournaments_api_v1_tournaments_list
+      parameters:
+      - in: query
+        name: entry_fee_max
+        schema:
+          type: number
+      - in: query
+        name: entry_fee_min
+        schema:
+          type: number
+      - in: query
+        name: format
+        schema:
+          type: string
+          enum:
+          - round_robin
+          - single_elimination
+        description: |-
+          * `single_elimination` - Pojedyncza eliminacja
+          * `round_robin` - Każdy z każdym
+      - in: query
+        name: game
+        schema:
+          type: string
+      - in: query
+        name: has_free_slots
+        schema:
+          type: boolean
+      - in: query
+        name: max_teams_max
+        schema:
+          type: integer
+      - in: query
+        name: max_teams_min
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - in: query
+        name: organizer
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: prize_pool_max
+        schema:
+          type: number
+      - in: query
+        name: prize_pool_min
+        schema:
+          type: number
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: start_after
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: start_before
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - draft
+          - finished
+          - ongoing
+          - open
+        description: |-
+          * `draft` - Szkic
+          * `open` - Zapisy otwarte
+          * `ongoing` - W trakcie
+          * `finished` - Zakończony
+      - in: query
+        name: tags
+        schema:
+          type: array
+          items:
+            type: string
+        explode: true
+        style: form
+      tags:
+      - Turnieje
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTournamentListList'
+          description: ''
+    post:
+      operationId: tournaments_api_v1_tournaments_create
+      tags:
+      - Turnieje
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TournamentModel'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TournamentModel'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TournamentModel'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentModel'
+          description: ''
+  /tournaments/api/v1/tournaments/{id}/:
+    get:
+      operationId: tournaments_api_v1_tournaments_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this turniej.
+        required: true
+      tags:
+      - Turnieje
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentModel'
+          description: ''
+    put:
+      operationId: tournaments_api_v1_tournaments_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this turniej.
+        required: true
+      tags:
+      - Turnieje
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TournamentModel'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TournamentModel'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TournamentModel'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentModel'
+          description: ''
+    patch:
+      operationId: tournaments_api_v1_tournaments_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this turniej.
+        required: true
+      tags:
+      - Turnieje
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTournamentModel'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedTournamentModel'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedTournamentModel'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentModel'
+          description: ''
+    delete:
+      operationId: tournaments_api_v1_tournaments_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this turniej.
+        required: true
+      tags:
+      - Turnieje
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
+  /tournaments/api/v1/tournaments/{id}/open-registration/:
+    post:
+      operationId: tournaments_api_v1_tournaments_open_registration_create
+      description: Przejście `draft → open` z automatyczną publikacją turnieju (INV-08).
+        Wymaga zweryfikowanego organizatora i terminu zapisów w przyszłości.
+      summary: Otwarcie zapisów
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this turniej.
+        required: true
+      tags:
+      - Turnieje
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentModel'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieOrganizator:
+                  value:
+                    detail: Tylko organizator tego turnieju może wykonać tę operację.
+                  summary: Nie organizator
+          description: Operacja zastrzeżona dla organizatora turnieju (lub administratora).
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieZnaleziono:
+                  value:
+                    detail: Nie znaleziono.
+                  summary: Nie znaleziono
+          description: Obiekt nie istnieje albo jest niewidoczny dla bieżącego użytkownika.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                OperacjaNiedozwolonaDlaTurniejuWStatusie„ZapisyOtwart:
+                  value:
+                    detail: Operacja niedozwolona dla turnieju w statusie „Zapisy
+                      otwarte”.
+                  summary: Operacja niedozwolona dla turnieju w statusie „Zapisy otwart
+                NieMożnaOtworzyćZapisów–TerminZapisówJużMinął:
+                  value:
+                    detail: Nie można otworzyć zapisów – termin zapisów już minął.
+                  summary: Nie można otworzyć zapisów – termin zapisów już minął
+                TylkoZweryfikowanyOrganizatorMożeOtworzyćZapisy:
+                  value:
+                    detail: Tylko zweryfikowany organizator może otworzyć zapisy.
+                  summary: Tylko zweryfikowany organizator może otworzyć zapisy
+          description: 'Konflikt ze stanem zasobu: zły status, miniony termin zapisów
+            lub niezweryfikowany organizator.'
+  /tournaments/api/v1/tournaments/{id}/register/:
+    post:
+      operationId: tournaments_api_v1_tournaments_register_create
+      description: 'Kapitan zgłasza swoją drużynę. Operacja działa w `transaction.atomic()`
+        z blokadą `select_for_update()` na turnieju, więc limit `max_teams` nie może
+        zostać przekroczony nawet przy równoległych żądaniach (INV-01). Sprawdzenia:
+        okno zapisów (INV-02), rozmiar składu względem `game.team_size` (INV-03),
+        unikalność zawodników (INV-04), brak ponownej rejestracji (INV-07) i konflikt
+        interesów (INV-12). Nowe zgłoszenie ma status `pending`.'
+      summary: Zgłoszenie drużyny do turnieju
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this turniej.
+        required: true
+      tags:
+      - Turnieje
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TournamentRegistrationCreate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TournamentRegistrationCreate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TournamentRegistrationCreate'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentRegistrationCreated'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+              examples:
+                ZłyRozmiarSkładu:
+                  value:
+                    team:
+                    - Drużyna musi liczyć od 5 do 7 zawodników (gra Counter-Strike
+                      2 wymaga składu 5-osobowego), a liczy 4.
+                  summary: Zły rozmiar składu
+          description: 'Nieistniejąca drużyna, zły rozmiar składu lub organizator
+            w składzie. Treść: słownik `{"<pole>": ["komunikat"]}` lub `{"non_field_errors":
+            ["komunikat"]}`.'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieKapitan:
+                  value:
+                    detail: Tylko kapitan drużyny może zgłosić ją do turnieju.
+                  summary: Nie kapitan
+          description: Zgłaszający nie jest kapitanem wskazanej drużyny.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieZnaleziono:
+                  value:
+                    detail: Nie znaleziono.
+                  summary: Nie znaleziono
+          description: Obiekt nie istnieje albo jest niewidoczny dla bieżącego użytkownika.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                ZapisyDoTegoTurniejuNieSąOtwarte:
+                  value:
+                    detail: Zapisy do tego turnieju nie są otwarte.
+                  summary: Zapisy do tego turnieju nie są otwarte
+                TerminZapisówDoTegoTurniejuMinął:
+                  value:
+                    detail: Termin zapisów do tego turnieju minął.
+                  summary: Termin zapisów do tego turnieju minął
+                TaDrużynaJestJużZgłoszonaDoTegoTurnieju:
+                  value:
+                    detail: Ta drużyna jest już zgłoszona do tego turnieju.
+                  summary: Ta drużyna jest już zgłoszona do tego turnieju
+                BrakWolnychMiejsc–TurniejOsiągnąłLimit16Drużyn:
+                  value:
+                    detail: Brak wolnych miejsc – turniej osiągnął limit 16 drużyn.
+                  summary: Brak wolnych miejsc – turniej osiągnął limit 16 drużyn
+          description: 'Konflikt ze stanem zasobu: zapisy zamknięte, duplikat, kolizja
+            zawodników lub brak miejsc.'
+  /tournaments/api/v1/tournaments/{id}/registrations/:
+    get:
+      operationId: tournaments_api_v1_tournaments_registrations_list
+      description: Organizator turnieju widzi wszystkie zgłoszenia, pozostali użytkownicy
+        tylko potwierdzone (`confirmed`). Lista jest paginowana.
+      summary: Zgłoszenia do turnieju
+      parameters:
+      - in: query
+        name: entry_fee_max
+        schema:
+          type: number
+      - in: query
+        name: entry_fee_min
+        schema:
+          type: number
+      - in: query
+        name: format
+        schema:
+          type: string
+          enum:
+          - round_robin
+          - single_elimination
+        description: |-
+          * `single_elimination` - Pojedyncza eliminacja
+          * `round_robin` - Każdy z każdym
+      - in: query
+        name: game
+        schema:
+          type: string
+      - in: query
+        name: has_free_slots
+        schema:
+          type: boolean
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this turniej.
+        required: true
+      - in: query
+        name: max_teams_max
+        schema:
+          type: integer
+      - in: query
+        name: max_teams_min
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - in: query
+        name: organizer
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: prize_pool_max
+        schema:
+          type: number
+      - in: query
+        name: prize_pool_min
+        schema:
+          type: number
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: start_after
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: start_before
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - draft
+          - finished
+          - ongoing
+          - open
+        description: |-
+          * `draft` - Szkic
+          * `open` - Zapisy otwarte
+          * `ongoing` - W trakcie
+          * `finished` - Zakończony
+      - in: query
+        name: tags
+        schema:
+          type: array
+          items:
+            type: string
+        explode: true
+        style: form
+      tags:
+      - Turnieje
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTournamentRegistrationList'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieZnaleziono:
+                  value:
+                    detail: Nie znaleziono.
+                  summary: Nie znaleziono
+          description: Obiekt nie istnieje albo jest niewidoczny dla bieżącego użytkownika.
+  /tournaments/api/v1/tournaments/{id}/standings/:
+    get:
+      operationId: tournaments_api_v1_tournaments_standings_list
+      description: 'Tabela liczona agregacją `Count`/`Sum` po rozegranych meczach.
+        Punktacja: wygrana 3, remis 1, porażka 0. Sortowanie: punkty, bilans, skrót
+        drużyny. Turniej bez meczów zwraca pustą listę. Lista nie jest paginowana.'
+      summary: Tabela wyników turnieju
+      parameters:
+      - in: query
+        name: entry_fee_max
+        schema:
+          type: number
+      - in: query
+        name: entry_fee_min
+        schema:
+          type: number
+      - in: query
+        name: format
+        schema:
+          type: string
+          enum:
+          - round_robin
+          - single_elimination
+        description: |-
+          * `single_elimination` - Pojedyncza eliminacja
+          * `round_robin` - Każdy z każdym
+      - in: query
+        name: game
+        schema:
+          type: string
+      - in: query
+        name: has_free_slots
+        schema:
+          type: boolean
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this turniej.
+        required: true
+      - in: query
+        name: max_teams_max
+        schema:
+          type: integer
+      - in: query
+        name: max_teams_min
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - in: query
+        name: organizer
+        schema:
+          type: string
+      - in: query
+        name: prize_pool_max
+        schema:
+          type: number
+      - in: query
+        name: prize_pool_min
+        schema:
+          type: number
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: start_after
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: start_before
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - draft
+          - finished
+          - ongoing
+          - open
+        description: |-
+          * `draft` - Szkic
+          * `open` - Zapisy otwarte
+          * `ongoing` - W trakcie
+          * `finished` - Zakończony
+      - in: query
+        name: tags
+        schema:
+          type: array
+          items:
+            type: string
+        explode: true
+        style: form
+      tags:
+      - Turnieje
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Standing'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieZnaleziono:
+                  value:
+                    detail: Nie znaleziono.
+                  summary: Nie znaleziono
+          description: Obiekt nie istnieje albo jest niewidoczny dla bieżącego użytkownika.
+  /tournaments/api/v1/tournaments/{id}/start/:
+    post:
+      operationId: tournaments_api_v1_tournaments_start_create
+      description: 'Przejście `open → ongoing` (INV-09): anuluje zgłoszenia `pending`
+        i generuje mecze. W formacie `single_elimination` tworzy 1. rundę drabinki
+        z wolnymi losami, a w `round_robin` cały terminarz algorytmem kołowym. Wymaga
+        zakończonych zapisów lub kompletu potwierdzonych drużyn oraz co najmniej 2
+        potwierdzonych drużyn.'
+      summary: Start turnieju
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        description: A unique integer value identifying this turniej.
+        required: true
+      tags:
+      - Turnieje
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentStartResult'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenError'
+              examples:
+                BrakTokenu:
+                  value:
+                    detail: Nie podano danych uwierzytelniających.
+                  summary: Brak tokenu
+                NieważnyToken:
+                  value:
+                    detail: Token jest niepoprawny lub wygasł
+                    code: token_not_valid
+                  summary: Nieważny token
+          description: Brak tokenu JWT albo token jest nieprawidłowy lub wygasł.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieOrganizator:
+                  value:
+                    detail: Tylko organizator tego turnieju może wykonać tę operację.
+                  summary: Nie organizator
+          description: Operacja zastrzeżona dla organizatora turnieju (lub administratora).
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                NieZnaleziono:
+                  value:
+                    detail: Nie znaleziono.
+                  summary: Nie znaleziono
+          description: Obiekt nie istnieje albo jest niewidoczny dla bieżącego użytkownika.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailMessage'
+              examples:
+                TurniejMożnaRozpocząćPoZakończeniuZapisówLubPoZapełn:
+                  value:
+                    detail: Turniej można rozpocząć po zakończeniu zapisów lub po
+                      zapełnieniu wszystkich miejsc potwierdzonymi drużynami.
+                  summary: Turniej można rozpocząć po zakończeniu zapisów lub po zapełn
+                DoRozpoczęciaTurniejuPotrzebneSąCoNajmniej2Potwierdz:
+                  value:
+                    detail: Do rozpoczęcia turnieju potrzebne są co najmniej 2 potwierdzone
+                      drużyny.
+                  summary: Do rozpoczęcia turnieju potrzebne są co najmniej 2 potwierdz
+          description: 'Konflikt ze stanem zasobu: zły status, trwające zapisy lub
+            za mało potwierdzonych drużyn.'
+  /tournaments/api/v1/tournaments/upcoming/:
+    get:
+      operationId: tournaments_api_v1_tournaments_upcoming_list
+      description: 'Opublikowane turnieje, które jeszcze się nie rozpoczęły: zapowiedzi
+        (`draft`) i turnieje z otwartymi zapisami (`open`), posortowane po dacie rozpoczęcia.
+        Obsługuje te same filtry, wyszukiwanie i paginację (`page`, `page_size`) co
+        lista.'
+      summary: Nadchodzące turnieje
+      parameters:
+      - in: query
+        name: entry_fee_max
+        schema:
+          type: number
+      - in: query
+        name: entry_fee_min
+        schema:
+          type: number
+      - in: query
+        name: format
+        schema:
+          type: string
+          enum:
+          - round_robin
+          - single_elimination
+        description: |-
+          * `single_elimination` - Pojedyncza eliminacja
+          * `round_robin` - Każdy z każdym
+      - in: query
+        name: game
+        schema:
+          type: string
+      - in: query
+        name: has_free_slots
+        schema:
+          type: boolean
+      - in: query
+        name: max_teams_max
+        schema:
+          type: integer
+      - in: query
+        name: max_teams_min
+        schema:
+          type: integer
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - in: query
+        name: organizer
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: prize_pool_max
+        schema:
+          type: number
+      - in: query
+        name: prize_pool_min
+        schema:
+          type: number
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: start_after
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: start_before
+        schema:
+          type: string
+          format: date-time
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - draft
+          - finished
+          - ongoing
+          - open
+        description: |-
+          * `draft` - Szkic
+          * `open` - Zapisy otwarte
+          * `ongoing` - W trakcie
+          * `finished` - Zakończony
+      - in: query
+        name: tags
+        schema:
+          type: array
+          items:
+            type: string
+        explode: true
+        style: form
+      tags:
+      - Turnieje
+      security:
+      - jwtAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTournamentListList'
+          description: ''
+components:
+  schemas:
+    ChangePassword:
+      type: object
+      properties:
+        old_password:
+          type: string
+          writeOnly: true
+        new_password:
+          type: string
+          writeOnly: true
+        new_password2:
+          type: string
+          writeOnly: true
+      required:
+      - new_password
+      - new_password2
+      - old_password
+    CurrentUserProfile:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        username:
+          type: string
+          title: Nazwa użytkownika
+          description: Wymagana. 150 lub mniej znaków. Jedynie litery, cyfry i @/./+/-/_.
+          readOnly: true
+        email:
+          oneOf:
+          - type: string
+            format: email
+          - type: string
+            maxLength: 0
+        nickname:
+          type: string
+          maxLength: 32
+        role:
+          allOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          readOnly: true
+          title: Rola
+        steam_id:
+          type: string
+          maxLength: 17
+        is_verified:
+          type: boolean
+          readOnly: true
+          title: Zweryfikowany
+        captained_teams:
+          type: array
+          items:
+            type: integer
+          readOnly: true
+        teams:
+          type: array
+          items:
+            type: integer
+          readOnly: true
+      required:
+      - captained_teams
+      - id
+      - is_verified
+      - role
+      - teams
+      - username
+    CustomTokenObtainPair:
+      type: object
+      properties:
+        username:
+          type: string
+          writeOnly: true
+        password:
+          type: string
+          writeOnly: true
+      required:
+      - password
+      - username
+    DetailMessage:
+      type: object
+      properties:
+        detail:
+          type: string
+      required:
+      - detail
+    FormatEnum:
+      enum:
+      - single_elimination
+      - round_robin
+      type: string
+      description: |-
+        * `single_elimination` - Pojedyncza eliminacja
+        * `round_robin` - Każdy z każdym
+    Game:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          title: Nazwa
+          maxLength: 100
+        slug:
+          type: string
+          readOnly: true
+          pattern: ^[-a-zA-Z0-9_]+$
+        team_size:
+          type: integer
+          maximum: 10
+          minimum: 1
+          title: Rozmiar składu
+        description:
+          type: string
+          title: Opis
+        tournaments_count:
+          type: integer
+          readOnly: true
+      required:
+      - id
+      - name
+      - slug
+      - tournaments_count
+    GameBrief:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          title: Nazwa
+          maxLength: 100
+        slug:
+          oneOf:
+          - type: string
+            maxLength: 110
+            pattern: ^[-a-zA-Z0-9_]+$
+          - type: string
+            maxLength: 0
+        team_size:
+          type: integer
+          maximum: 10
+          minimum: 1
+          title: Rozmiar składu
+      required:
+      - id
+      - name
+    Match:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        tournament:
+          type: integer
+          readOnly: true
+          title: Turniej
+        round_number:
+          type: integer
+          readOnly: true
+          title: Runda
+        team_a:
+          allOf:
+          - $ref: '#/components/schemas/TeamBrief'
+          readOnly: true
+        team_b:
+          allOf:
+          - $ref: '#/components/schemas/TeamBrief'
+          readOnly: true
+        score_a:
+          type: integer
+          readOnly: true
+          title: Wynik A
+        score_b:
+          type: integer
+          readOnly: true
+          title: Wynik B
+        winner:
+          type: integer
+          readOnly: true
+          nullable: true
+          title: Zwycięzca
+        status:
+          allOf:
+          - $ref: '#/components/schemas/MatchStatusEnum'
+          readOnly: true
+        completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+          title: Data rozegrania
+      required:
+      - completed_at
+      - id
+      - round_number
+      - score_a
+      - score_b
+      - status
+      - team_a
+      - team_b
+      - tournament
+      - winner
+    MatchReportResult:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        tournament:
+          type: integer
+          readOnly: true
+          title: Turniej
+        round_number:
+          type: integer
+          readOnly: true
+          title: Runda
+        team_a:
+          allOf:
+          - $ref: '#/components/schemas/TeamBrief'
+          readOnly: true
+        team_b:
+          allOf:
+          - $ref: '#/components/schemas/TeamBrief'
+          readOnly: true
+        score_a:
+          type: integer
+          readOnly: true
+          title: Wynik A
+        score_b:
+          type: integer
+          readOnly: true
+          title: Wynik B
+        winner:
+          type: integer
+          readOnly: true
+          nullable: true
+          title: Zwycięzca
+        status:
+          allOf:
+          - $ref: '#/components/schemas/MatchStatusEnum'
+          readOnly: true
+        completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+          title: Data rozegrania
+        round_completed:
+          type: boolean
+          readOnly: true
+        next_round_created:
+          type: boolean
+          readOnly: true
+        tournament_finished:
+          type: boolean
+          readOnly: true
+      required:
+      - completed_at
+      - id
+      - next_round_created
+      - round_completed
+      - round_number
+      - score_a
+      - score_b
+      - status
+      - team_a
+      - team_b
+      - tournament
+      - tournament_finished
+      - winner
+    MatchScore:
+      type: object
+      properties:
+        score_a:
+          type: integer
+          maximum: 999
+          minimum: 0
+        score_b:
+          type: integer
+          maximum: 999
+          minimum: 0
+      required:
+      - score_a
+      - score_b
+    MatchStatusEnum:
+      enum:
+      - scheduled
+      - completed
+      type: string
+      description: |-
+        * `scheduled` - Zaplanowany
+        * `completed` - Rozegrany
+    MoneyStats:
+      type: object
+      properties:
+        avg:
+          type: string
+          nullable: true
+        min:
+          type: string
+          nullable: true
+        max:
+          type: string
+          nullable: true
+      required:
+      - avg
+      - max
+      - min
+    PaginatedGameList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Game'
+    PaginatedMatchList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Match'
+    PaginatedTagList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tag'
+    PaginatedTeamListList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeamList'
+    PaginatedTournamentListList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/TournamentList'
+    PaginatedTournamentRegistrationList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/TournamentRegistration'
+    PatchedCurrentUserProfile:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        username:
+          type: string
+          title: Nazwa użytkownika
+          description: Wymagana. 150 lub mniej znaków. Jedynie litery, cyfry i @/./+/-/_.
+          readOnly: true
+        email:
+          oneOf:
+          - type: string
+            format: email
+          - type: string
+            maxLength: 0
+        nickname:
+          type: string
+          maxLength: 32
+        role:
+          allOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          readOnly: true
+          title: Rola
+        steam_id:
+          type: string
+          maxLength: 17
+        is_verified:
+          type: boolean
+          readOnly: true
+          title: Zweryfikowany
+        captained_teams:
+          type: array
+          items:
+            type: integer
+          readOnly: true
+        teams:
+          type: array
+          items:
+            type: integer
+          readOnly: true
+    PatchedGame:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          title: Nazwa
+          maxLength: 100
+        slug:
+          type: string
+          readOnly: true
+          pattern: ^[-a-zA-Z0-9_]+$
+        team_size:
+          type: integer
+          maximum: 10
+          minimum: 1
+          title: Rozmiar składu
+        description:
+          type: string
+          title: Opis
+        tournaments_count:
+          type: integer
+          readOnly: true
+    PatchedTag:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          title: Nazwa
+          pattern: ^[a-z0-9]+$
+          maxLength: 30
+        slug:
+          type: string
+          readOnly: true
+          pattern: ^[-a-zA-Z0-9_]+$
+    PatchedTeamModel:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 64
+        slug:
+          type: string
+          readOnly: true
+          pattern: ^[-a-zA-Z0-9_]+$
+        tag:
+          type: string
+          maxLength: 5
+        captain:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        member_ids:
+          type: array
+          items:
+            type: integer
+            writeOnly: true
+          writeOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+          title: Utworzono
+    PatchedTournamentModel:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        title:
+          type: string
+          title: Tytuł
+          maxLength: 150
+          minLength: 5
+        slug:
+          type: string
+          readOnly: true
+          pattern: ^[-a-zA-Z0-9_]+$
+        description:
+          type: string
+          title: Opis
+        game:
+          allOf:
+          - $ref: '#/components/schemas/GameBrief'
+          readOnly: true
+        game_id:
+          type: integer
+          writeOnly: true
+        organizer:
+          type: string
+          title: Nazwa użytkownika
+          description: Wymagana. 150 lub mniej znaków. Jedynie litery, cyfry i @/./+/-/_.
+          readOnly: true
+        tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tag'
+          readOnly: true
+        tag_ids:
+          type: array
+          items:
+            type: integer
+            writeOnly: true
+          writeOnly: true
+        format:
+          $ref: '#/components/schemas/FormatEnum'
+        max_teams:
+          type: integer
+        prize_pool:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+          title: Pula nagród
+        entry_fee:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,6}(?:\.\d{0,2})?$
+          title: Wpisowe
+        registration_deadline:
+          type: string
+          format: date-time
+          title: Koniec zapisów
+        start_date:
+          type: string
+          format: date-time
+          title: Data rozpoczęcia
+        status:
+          allOf:
+          - $ref: '#/components/schemas/TournamentStatusEnum'
+          readOnly: true
+        is_published:
+          type: boolean
+          title: Opublikowany
+        slots_taken:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+          title: Utworzono
+    PlatformSummary:
+      type: object
+      properties:
+        tournaments_total:
+          type: integer
+        tournaments_by_status:
+          type: object
+          additionalProperties:
+            type: integer
+        prize_pool:
+          $ref: '#/components/schemas/PrizePoolStats'
+        entry_fee:
+          $ref: '#/components/schemas/MoneyStats'
+        avg_max_teams:
+          type: number
+          format: double
+          nullable: true
+        registrations:
+          $ref: '#/components/schemas/RegistrationStats'
+        top_games:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopGame'
+      required:
+      - avg_max_teams
+      - entry_fee
+      - prize_pool
+      - registrations
+      - top_games
+      - tournaments_by_status
+      - tournaments_total
+    PrizePoolStats:
+      type: object
+      properties:
+        avg:
+          type: string
+          nullable: true
+        min:
+          type: string
+          nullable: true
+        max:
+          type: string
+          nullable: true
+        total:
+          type: string
+          nullable: true
+      required:
+      - avg
+      - max
+      - min
+      - total
+    RegistrationCancel:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 200
+    RegistrationStats:
+      type: object
+      properties:
+        active:
+          type: integer
+        cancelled:
+          type: integer
+      required:
+      - active
+      - cancelled
+    RegistrationStatusEnum:
+      enum:
+      - pending
+      - confirmed
+      - cancelled
+      type: string
+      description: |-
+        * `pending` - Oczekujące
+        * `confirmed` - Potwierdzone
+        * `cancelled` - Anulowane
+    RoleEnum:
+      enum:
+      - organizer
+      - player
+      type: string
+      description: |-
+        * `organizer` - Organizator
+        * `player` - Gracz
+    Standing:
+      type: object
+      properties:
+        team_id:
+          type: integer
+        tag:
+          type: string
+        played:
+          type: integer
+        wins:
+          type: integer
+        draws:
+          type: integer
+        losses:
+          type: integer
+        points:
+          type: integer
+        score_for:
+          type: integer
+        score_against:
+          type: integer
+      required:
+      - draws
+      - losses
+      - played
+      - points
+      - score_against
+      - score_for
+      - tag
+      - team_id
+      - wins
+    Tag:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          title: Nazwa
+          pattern: ^[a-z0-9]+$
+          maxLength: 30
+        slug:
+          type: string
+          readOnly: true
+          pattern: ^[-a-zA-Z0-9_]+$
+      required:
+      - id
+      - name
+      - slug
+    TeamBrief:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          title: Nazwa
+          maxLength: 64
+        tag:
+          type: string
+          title: Skrót
+          pattern: ^[A-Z0-9]{2,5}$
+          maxLength: 5
+      required:
+      - id
+      - name
+      - tag
+    TeamList:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          title: Nazwa
+          maxLength: 64
+        slug:
+          oneOf:
+          - type: string
+            maxLength: 80
+            pattern: ^[-a-zA-Z0-9_]+$
+          - type: string
+            maxLength: 0
+        tag:
+          type: string
+          title: Skrót
+          pattern: ^[A-Z0-9]{2,5}$
+          maxLength: 5
+        captain_nickname:
+          type: string
+          readOnly: true
+        members_count:
+          type: integer
+          readOnly: true
+      required:
+      - captain_nickname
+      - id
+      - members_count
+      - name
+      - tag
+    TeamModel:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 64
+        slug:
+          type: string
+          readOnly: true
+          pattern: ^[-a-zA-Z0-9_]+$
+        tag:
+          type: string
+          maxLength: 5
+        captain:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        member_ids:
+          type: array
+          items:
+            type: integer
+            writeOnly: true
+          writeOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+          title: Utworzono
+      required:
+      - captain
+      - created_at
+      - id
+      - members
+      - name
+      - slug
+      - tag
+    TokenError:
+      type: object
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+        messages:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+      required:
+      - detail
+    TokenPairResponse:
+      type: object
+      properties:
+        refresh:
+          type: string
+        access:
+          type: string
+        user:
+          $ref: '#/components/schemas/TokenUser'
+      required:
+      - access
+      - refresh
+      - user
+    TokenRefresh:
+      type: object
+      properties:
+        access:
+          type: string
+          readOnly: true
+        refresh:
+          type: string
+          writeOnly: true
+      required:
+      - access
+      - refresh
+    TokenRefreshResponse:
+      type: object
+      properties:
+        access:
+          type: string
+      required:
+      - access
+    TokenUser:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        username:
+          type: string
+          title: Nazwa użytkownika
+          description: Wymagana. 150 lub mniej znaków. Jedynie litery, cyfry i @/./+/-/_.
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+        email:
+          title: Adres e-mail
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        nickname:
+          type: string
+          nullable: true
+          readOnly: true
+        role:
+          type: string
+          nullable: true
+          readOnly: true
+        is_staff:
+          type: boolean
+          title: W zespole
+          description: Określa czy użytkownik może zalogować się do panelu administracyjnego.
+      required:
+      - id
+      - nickname
+      - role
+      - username
+    TokenVerify:
+      type: object
+      properties:
+        token:
+          type: string
+          writeOnly: true
+      required:
+      - token
+    TopGame:
+      type: object
+      properties:
+        game:
+          type: string
+        tournaments:
+          type: integer
+      required:
+      - game
+      - tournaments
+    TournamentBrief:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        title:
+          type: string
+          title: Tytuł
+          maxLength: 150
+          minLength: 5
+        status:
+          $ref: '#/components/schemas/TournamentStatusEnum'
+        start_date:
+          type: string
+          format: date-time
+          title: Data rozpoczęcia
+      required:
+      - id
+      - start_date
+      - title
+    TournamentList:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        title:
+          type: string
+          title: Tytuł
+          maxLength: 150
+          minLength: 5
+        slug:
+          oneOf:
+          - type: string
+            maxLength: 170
+            pattern: ^[-a-zA-Z0-9_]+$
+          - type: string
+            maxLength: 0
+        short_description:
+          type: string
+          readOnly: true
+        game_name:
+          type: string
+          title: Nazwa
+          readOnly: true
+        format:
+          $ref: '#/components/schemas/FormatEnum'
+        status:
+          $ref: '#/components/schemas/TournamentStatusEnum'
+        start_date:
+          type: string
+          format: date-time
+          title: Data rozpoczęcia
+        registration_deadline:
+          type: string
+          format: date-time
+          title: Koniec zapisów
+        prize_pool:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+          title: Pula nagród
+        entry_fee:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,6}(?:\.\d{0,2})?$
+          title: Wpisowe
+        is_free:
+          type: boolean
+          readOnly: true
+        max_teams:
+          type: integer
+          maximum: 64
+          minimum: 2
+          title: Limit drużyn
+        slots_taken:
+          type: integer
+          readOnly: true
+        slots_left:
+          type: integer
+          readOnly: true
+        tags:
+          type: array
+          items:
+            type: string
+            title: Nazwa
+          readOnly: true
+      required:
+      - game_name
+      - id
+      - is_free
+      - registration_deadline
+      - short_description
+      - slots_left
+      - slots_taken
+      - start_date
+      - tags
+      - title
+    TournamentModel:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        title:
+          type: string
+          title: Tytuł
+          maxLength: 150
+          minLength: 5
+        slug:
+          type: string
+          readOnly: true
+          pattern: ^[-a-zA-Z0-9_]+$
+        description:
+          type: string
+          title: Opis
+        game:
+          allOf:
+          - $ref: '#/components/schemas/GameBrief'
+          readOnly: true
+        game_id:
+          type: integer
+          writeOnly: true
+        organizer:
+          type: string
+          title: Nazwa użytkownika
+          description: Wymagana. 150 lub mniej znaków. Jedynie litery, cyfry i @/./+/-/_.
+          readOnly: true
+        tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tag'
+          readOnly: true
+        tag_ids:
+          type: array
+          items:
+            type: integer
+            writeOnly: true
+          writeOnly: true
+        format:
+          $ref: '#/components/schemas/FormatEnum'
+        max_teams:
+          type: integer
+        prize_pool:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+          title: Pula nagród
+        entry_fee:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,6}(?:\.\d{0,2})?$
+          title: Wpisowe
+        registration_deadline:
+          type: string
+          format: date-time
+          title: Koniec zapisów
+        start_date:
+          type: string
+          format: date-time
+          title: Data rozpoczęcia
+        status:
+          allOf:
+          - $ref: '#/components/schemas/TournamentStatusEnum'
+          readOnly: true
+        is_published:
+          type: boolean
+          title: Opublikowany
+        slots_taken:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+          title: Utworzono
+      required:
+      - created_at
+      - game
+      - game_id
+      - id
+      - organizer
+      - registration_deadline
+      - slots_taken
+      - slug
+      - start_date
+      - status
+      - tags
+      - title
+    TournamentRegistration:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        tournament:
+          allOf:
+          - $ref: '#/components/schemas/TournamentBrief'
+          readOnly: true
+        team:
+          allOf:
+          - $ref: '#/components/schemas/TeamBrief'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/RegistrationStatusEnum'
+          readOnly: true
+        registered_at:
+          type: string
+          format: date-time
+          readOnly: true
+          title: Data zgłoszenia
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+          title: Ostatnia zmiana
+        can_cancel_until:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - can_cancel_until
+      - id
+      - registered_at
+      - status
+      - team
+      - tournament
+      - updated_at
+    TournamentRegistrationCreate:
+      type: object
+      properties:
+        team:
+          type: integer
+      required:
+      - team
+    TournamentRegistrationCreated:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        tournament:
+          allOf:
+          - $ref: '#/components/schemas/TournamentBrief'
+          readOnly: true
+        team:
+          allOf:
+          - $ref: '#/components/schemas/TeamBrief'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/RegistrationStatusEnum'
+          readOnly: true
+        registered_at:
+          type: string
+          format: date-time
+          readOnly: true
+          title: Data zgłoszenia
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+          title: Ostatnia zmiana
+        can_cancel_until:
+          type: string
+          format: date-time
+          readOnly: true
+        slots_left:
+          type: integer
+          readOnly: true
+      required:
+      - can_cancel_until
+      - id
+      - registered_at
+      - slots_left
+      - status
+      - team
+      - tournament
+      - updated_at
+    TournamentStartResult:
+      type: object
+      properties:
+        detail:
+          type: string
+        status:
+          $ref: '#/components/schemas/TournamentStatusEnum'
+        cancelled_pending:
+          type: integer
+        matches_created:
+          type: integer
+        byes:
+          type: array
+          items:
+            type: string
+      required:
+      - byes
+      - cancelled_pending
+      - detail
+      - matches_created
+      - status
+    TournamentStatusEnum:
+      enum:
+      - draft
+      - open
+      - ongoing
+      - finished
+      type: string
+      description: |-
+        * `draft` - Szkic
+        * `open` - Zapisy otwarte
+        * `ongoing` - W trakcie
+        * `finished` - Zakończony
+    UserBrief:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        username:
+          type: string
+          title: Nazwa użytkownika
+          description: Wymagana. 150 lub mniej znaków. Jedynie litery, cyfry i @/./+/-/_.
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+        nickname:
+          type: string
+          nullable: true
+          readOnly: true
+      required:
+      - id
+      - nickname
+      - username
+    UserProfile:
+      type: object
+      properties:
+        nickname:
+          type: string
+          readOnly: true
+          title: Pseudonim
+        role:
+          allOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          readOnly: true
+          title: Rola
+        steam_id:
+          type: string
+          readOnly: true
+          title: SteamID64
+        is_verified:
+          type: boolean
+          readOnly: true
+          title: Zweryfikowany
+      required:
+      - is_verified
+      - nickname
+      - role
+      - steam_id
+    UserRegister:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        username:
+          type: string
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+        email:
+          oneOf:
+          - type: string
+            format: email
+          - type: string
+            maxLength: 0
+        password:
+          type: string
+          writeOnly: true
+        password2:
+          type: string
+          writeOnly: true
+        nickname:
+          type: string
+          writeOnly: true
+          maxLength: 32
+        role:
+          allOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          writeOnly: true
+          default: player
+        steam_id:
+          type: string
+          writeOnly: true
+          maxLength: 17
+        profile:
+          allOf:
+          - $ref: '#/components/schemas/UserProfile'
+          readOnly: true
+      required:
+      - id
+      - nickname
+      - password
+      - password2
+      - profile
+      - username
+  securitySchemes:
+    jwtAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+tags:
+- name: Uwierzytelnianie
+  description: 'Tokeny JWT: logowanie, odświeżanie i weryfikacja.'
+- name: Konto
+  description: Rejestracja konta, profil zalogowanego użytkownika i zmiana hasła.
+- name: Turnieje
+  description: Turnieje, zapisy drużyn, start i tabela wyników.
+- name: Zgłoszenia
+  description: 'Zgłoszenia drużyn: podgląd, potwierdzanie i anulowanie.'
+- name: Mecze
+  description: Mecze turniejowe i raportowanie wyników.
+- name: Drużyny
+  description: Drużyny i ich składy.
+- name: Gry
+  description: Słownik gier (zapis tylko dla administratora).
+- name: Tagi
+  description: Słownik tagów turniejów (zapis tylko dla administratora).
+- name: Statystyki
+  description: Agregaty platformy.
