@@ -2,18 +2,56 @@ from decimal import Decimal
 
 from django.db.models import Avg, Count, Max, Min, Q, Sum
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
-from rest_framework.permissions import AllowAny
+from drf_spectacular.utils import extend_schema, inline_serializer
+from rest_framework import generics, serializers
+from rest_framework.exceptions import NotFound
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Game, Tournament, TournamentRegistration
+from .serializers import (
+    ChangePasswordSerializer,
+    CurrentUserProfileSerializer,
+    UserRegisterSerializer,
+)
 
 TOP_GAMES_LIMIT = 5
 
 
 def money(value):
     return None if value is None else str(Decimal(value).quantize(Decimal('0.01')))
+
+
+class UserRegisterView(generics.CreateAPIView):
+    serializer_class = UserRegisterSerializer
+    permission_classes = (AllowAny,)
+
+
+class CurrentUserProfileView(generics.RetrieveUpdateAPIView):
+    serializer_class = CurrentUserProfileSerializer
+    permission_classes = (IsAuthenticated,)
+    http_method_names = ('get', 'patch', 'head', 'options')
+
+    def get_object(self):
+        profile = getattr(self.request.user, 'profile', None)
+        if profile is None:
+            raise NotFound('To konto nie ma profilu użytkownika.')
+        return profile
+
+
+class ChangePasswordView(generics.GenericAPIView):
+    serializer_class = ChangePasswordSerializer
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses=inline_serializer(
+        'ChangePasswordResponse', fields={'detail': serializers.CharField()}
+    ))
+    def post(self, request):
+        serializer = self.get_serializer(request.user, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response({'detail': 'Hasło zostało zmienione.'})
 
 
 class PlatformSummaryAPIView(APIView):

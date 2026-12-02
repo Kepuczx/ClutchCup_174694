@@ -33,7 +33,7 @@ System opiera się na relacyjnym schemacie danych odwzorowującym domenę esport
 * **Statystyki (`GET /tournaments/api/v1/summary/`, `GET /tournaments/api/v1/tournaments/{id}/standings/`):** Agregacje `Count`, `Sum`, `Avg`, `Min`, `Max` dla opublikowanych turniejów oraz tabela wyników turnieju.
 
 ### 3. Bezpieczeństwo, uprawnienia i optymalizacja
-* **Uwierzytelnianie JWT:** Endpointy `/api/token/` i `/api/token/refresh/`; konto użytkownika obsługują `/tournaments/api/register/`, `/tournaments/api/me/` (dane profilu i przypisana rola) oraz `/tournaments/api/change-password/`.
+* **Uwierzytelnianie JWT:** Endpointy `/api/token/`, `/api/token/refresh/` i `/api/token/verify/` (token zawiera dodatkowe claims `username`, `email`, `role`); konto użytkownika obsługują `/tournaments/api/register/`, `/tournaments/api/me/` (dane profilu i przypisana rola) oraz `/tournaments/api/change-password/`.
 * **Kontrola dostępu (RBAC i Object-Level Permissions):**
   * Filtrowanie widoczności obiektów w `get_queryset()` przy użyciu `models.Q` – turniej jest widoczny, gdy `is_published = True` lub gdy użytkownik jest jego organizatorem (nieopublikowane szkice innych organizatorów zwracają `404`).
   * Własne klasy uprawnień dziedziczące po `BasePermission`: `IsAdminOrReadOnly`, `IsOrganizerOrReadOnly`, `IsTournamentOwner`, `IsPlayer`, `IsTeamCaptain`, `IsRegistrationParty`.
@@ -43,7 +43,7 @@ System opiera się na relacyjnym schemacie danych odwzorowującym domenę esport
 
 | Prefiks | Zasoby |
 |---|---|
-| `/api/token/`, `/api/token/refresh/` | tokeny JWT |
+| `/api/token/`, `/api/token/refresh/`, `/api/token/verify/` | tokeny JWT |
 | `/api/schema/`, `/api/docs/` | schemat OpenAPI i Swagger UI |
 | `/tournaments/api/` | `register/`, `me/`, `change-password/` |
 | `/tournaments/api/v1/` | `games/`, `tags/`, `teams/`, `tournaments/`, `registrations/`, `matches/`, `summary/` |
@@ -69,6 +69,7 @@ Szczegółowe kontrakty (pola, kody HTTP, komunikaty błędów) opisuje [`.spec/
 ```text
 ClutchCup_174694/
 ├── .spec/                  # Specyfikacja: architektura, modele, kontrakty API, reguły biznesowe
+├── docs/                   # Dokumentacja wyników (m.in. macierz uprawnień API)
 ├── config/                 # Ustawienia główne projektu, routing URL, ASGI/WSGI
 ├── tournaments/            # Główna aplikacja domenowa
 │   ├── migrations/         # Migracje schematu bazy danych

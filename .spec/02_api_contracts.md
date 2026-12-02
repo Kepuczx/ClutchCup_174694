@@ -12,11 +12,22 @@ Konwencje wspólne:
 
 ## A. Uwierzytelnianie i konto
 
-### A.1. `POST /api/token/` — `TokenObtainPairView`
-Body: `{"username", "password"}`. Odpowiedź **200** `{"access", "refresh"}`, błędne dane **401**.
+### A.1. `POST /api/token/` — `TokenObtainPairView` z `CustomTokenObtainPairSerializer`
+Body: `{"username", "password"}`. Błędne dane dają **401**. Odpowiedź **200**:
+```json
+{"refresh": "...", "access": "...",
+ "user": {"id": 7, "username": "s1mple_fan", "email": "fan@example.com",
+          "nickname": "s1mpleFan", "role": "player", "is_staff": false}}
+```
+Serializer jest podpięty w `SIMPLE_JWT['TOKEN_OBTAIN_SERIALIZER']`. Ładunek tokenów (access i refresh) zawiera dodatkowe claims: `username`, `email` i `role` (z `UserProfile`; `null` dla konta bez profilu, np. z `createsuperuser`).
 
 ### A.2. `POST /api/token/refresh/` — `TokenRefreshView`
-Body: `{"refresh"}`. Odpowiedź **200** `{"access"}`, nieważny token **401**.
+Body: `{"refresh"}`. Odpowiedź **200** `{"access"}` (z tymi samymi claims), nieważny token **401**.
+
+### A.2a. `POST /api/token/verify/` — `TokenVerifyView`
+Body: `{"token"}`. Ważny token daje **200** `{}`, nieważny lub wygasły **401**.
+
+Zmiana hasła nie unieważnia wydanych tokenów, bo JWT jest bezstanowe, a aplikacja `token_blacklist` nie jest włączona. Tokeny wygasają same (access po 60 min, refresh po 7 dniach).
 
 ### A.3. `POST /tournaments/api/register/` — `UserRegisterView` (`CreateAPIView`, `AllowAny`)
 
@@ -46,9 +57,9 @@ Odpowiedź **201**, bez hasła:
 ```
 `User` i `UserProfile` powstają w jednej `transaction.atomic()`.
 
-### A.4. `GET | PUT | PATCH /tournaments/api/me/` — `CurrentUserProfileView` (`RetrieveUpdateAPIView`, `IsAuthenticated`)
+### A.4. `GET | PATCH /tournaments/api/me/` — `CurrentUserProfileView` (`RetrieveUpdateAPIView`, `IsAuthenticated`)
 
-`get_object()` zwraca `request.user.profile`.
+`get_object()` zwraca `request.user.profile`. Konto bez profilu (np. z `createsuperuser`) dostaje **404** „To konto nie ma profilu użytkownika.” `PUT` daje **405** (`http_method_names` bez `put`).
 
 Odpowiedź **200**:
 ```json
@@ -60,14 +71,14 @@ Odpowiedź **200**:
 - Tylko do odczytu: `id`, `username`, `role`, `is_verified`, `captained_teams`, `teams`. Wartości przesłane w tych polach są ignorowane.
 - Bez tokenu **401**.
 
-### A.5. `PUT /tournaments/api/change-password/` — `ChangePasswordView` (`UpdateAPIView`, `IsAuthenticated`)
+### A.5. `POST /tournaments/api/change-password/` — `ChangePasswordView` (`GenericAPIView`, `IsAuthenticated`)
 
 Request: `{"old_password", "new_password", "new_password2"}`.
 - Błędne `old_password` → **400** `{"old_password": ["Aktualne hasło jest nieprawidłowe."]}`
 - `new_password != new_password2` → **400** `{"new_password2": ["Hasła nie są identyczne."]}`
 - `validate_password(new_password, user)` → **400**
 - Sukces **200** `{"detail": "Hasło zostało zmienione."}`
-- `PATCH` → **405**, bez tokenu → **401**.
+- `GET`/`PUT`/`PATCH` → **405**, bez tokenu → **401**.
 
 ---
 
@@ -137,7 +148,8 @@ Filtry `TeamFilter`: `name` (`icontains`), `tag` (`iexact`), `captain` (id), `me
 
 **Widoczność (`get_queryset`)**:
 - anonim: `Q(is_published=True)`,
-- zalogowany: `Q(is_published=True) | Q(organizer=request.user)`.
+- zalogowany: `Q(is_published=True) | Q(organizer=request.user)`,
+- admin (`is_staff`): wszystkie turnieje (to samo dotyczy zgłoszeń i meczów).
 
 Obiekt niewidoczny daje **404**, nie 403.
 
@@ -387,11 +399,14 @@ Agregacje: `Count`, `Sum`, `Avg`, `Min`, `Max`. `top_games` to 5 gier z najwięk
 | POST teams | 401 | ✔ | ✔ | 403 | 403 | 403* |
 | PUT/PATCH/DELETE teams/{id} | 401 | 403 | ✔ | 403 | 403 | 403* |
 | POST tournaments | 401 | 403 | 403 | ✔ | ✔ | 403* |
-| PUT/PATCH/DELETE, open-registration, start | 401 | 403 | 403 | 403 | ✔ | 403* |
-| POST tournaments/{id}/register | 401 | 403 (nie kapitan) | ✔ | 403 (nie kapitan) | 403 (nie kapitan) / 400 (INV-12) | – |
-| GET registrations | 401 | ✔ (swoje) | ✔ (swoje) | ✔ (swoje + publiczne) | ✔ | ✔ (wg reguły) |
-| POST registrations/{id}/confirm | 401 | 403 | 403 | 403 | ✔ | 403* |
-| POST registrations/{id}/cancel | 401 | 403 | ✔ (INV-06) | 403 | ✔ (INV-06) | 403* |
-| POST matches/{id}/report-score | 401 | 403 | 403 | 403 | ✔ | 403* |
+| PUT/PATCH/DELETE, open-registration, start | 401 | 403 | 403 | 403 (404 dla nieopublikowanego) | ✔ | ✔ |
+| POST tournaments/{id}/register | 401 | 403 (nie kapitan) | ✔ | 403 (nie kapitan) | 403 (nie kapitan) / 400 (INV-12) | 403 (nie kapitan) |
+| GET registrations | 401 | ✔ (swoje) | ✔ (swoje) | ✔ (swoje + publiczne) | ✔ | ✔ (wszystkie) |
+| POST registrations/{id}/confirm | 401 | 403 / 404 | 403 | 403 / 404 | ✔ | ✔ |
+| POST registrations/{id}/cancel | 401 | 403 / 404 | ✔ (INV-06) | 403 / 404 | ✔ (INV-06) | 403 |
+| POST matches/{id}/report-score | 401 | 403 | 403 | 403 | ✔ | ✔ |
+| GET/PATCH /tournaments/api/me/ | 401 | ✔ | ✔ | ✔ | ✔ | ✔ (404 bez profilu) |
 
-\* Admin działa w API według swojej roli w profilu. Pełne uprawnienia ma w panelu `admin/`.
+\* Admin bez profilu nie ma roli gracza ani organizatora, więc nie tworzy drużyn ani turniejów i nie działa w imieniu kapitana. `IsTournamentOwner` przepuszcza jednak `is_staff`, więc admin moderuje turnieje: edytuje, usuwa, otwiera zapisy, startuje, potwierdza zgłoszenia i wpisuje wyniki. Anulowanie zgłoszenia jest zastrzeżone dla stron zgłoszenia (`IsRegistrationParty`), bo od roli zależy reguła czasowa INV-06. 404 zamiast 403 oznacza obiekt niewidoczny dla tej roli (np. oczekujące zgłoszenie cudzej drużyny).
+
+Wyniki automatycznych testów tej macierzy: [`docs/permissions_matrix.md`](../docs/permissions_matrix.md).

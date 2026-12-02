@@ -1,14 +1,17 @@
+import json
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.db.models import Count, Q
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import AccessToken
 
 from .exceptions import ConflictError
 from .models import (
@@ -1002,3 +1005,282 @@ class PlatformSummaryApiTests(ApiTestBase):
         self.assertIsNone(data['prize_pool']['avg'])
         self.assertIsNone(data['avg_max_teams'])
         self.assertEqual(data['top_games'], [])
+
+
+@override_settings(PASSWORD_HASHERS=FAST_HASHERS)
+class JwtAuthApiTests(APITestCase):
+    def setUp(self):
+        self.user = make_user('jwt_player')
+        self.user.email = 'jwt@example.com'
+        self.user.save()
+
+    def obtain(self, username='jwt_player', password=STRONG_PASSWORD):
+        return self.client.post(
+            reverse('token_obtain_pair'), {'username': username, 'password': password}
+        )
+
+    def authorize(self, access):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {access}')
+
+    def test_login_returns_tokens_user_and_custom_claims(self):
+        response = self.obtain()
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(set(response.data), {'access', 'refresh', 'user'})
+        self.assertEqual(response.data['user']['role'], 'player')
+        self.assertEqual(response.data['user']['nickname'], 'jwt_player_nick')
+        token = AccessToken(response.data['access'])
+        self.assertEqual(
+            (token['user_id'], token['username'], token['email'], token['role']),
+            (str(self.user.pk), 'jwt_player', 'jwt@example.com', 'player'),
+        )
+
+    def test_superuser_without_profile_has_null_role(self):
+        User.objects.create_superuser('root', 'root@example.com', STRONG_PASSWORD)
+        response = self.obtain('root')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(AccessToken(response.data['access'])['role'])
+        self.assertTrue(response.data['user']['is_staff'])
+
+    def test_wrong_credentials_401(self):
+        self.assertEqual(self.obtain(password='zle-haslo').status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(self.obtain(username='nikt').status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_refresh_and_verify(self):
+        tokens = self.obtain().data
+        response = self.client.post(reverse('token_refresh'), {'refresh': tokens['refresh']})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(AccessToken(response.data['access'])['role'], 'player')
+        response = self.client.post(reverse('token_refresh'), {'refresh': 'zepsuty'})
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        response = self.client.post(reverse('token_verify'), {'token': tokens['access']})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        response = self.client.post(reverse('token_verify'), {'token': 'zepsuty'})
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_bearer_token_grants_access_to_me(self):
+        self.assertEqual(self.client.get(url('me')).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.authorize('zepsuty.token.jwt')
+        self.assertEqual(self.client.get(url('me')).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.authorize(self.obtain().data['access'])
+        response = self.client.get(url('me'))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            (response.data['username'], response.data['role']), ('jwt_player', 'player')
+        )
+
+    def test_me_patch_updates_profile_and_ignores_role(self):
+        self.authorize(self.obtain().data['access'])
+        response = self.client.patch(
+            url('me'), {'nickname': 'NowyNick', 'role': 'organizer', 'email': 'nowy@example.com'}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            (response.data['nickname'], response.data['role'], response.data['email']),
+            ('NowyNick', 'player', 'nowy@example.com'),
+        )
+        response = self.client.put(url('me'), {'nickname': 'Inny'})
+        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+    def test_me_without_profile_404(self):
+        admin = User.objects.create_superuser('root', 'root@example.com', STRONG_PASSWORD)
+        self.client.force_authenticate(admin)
+        response = self.client.get(url('me'))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(response.data['detail'], 'To konto nie ma profilu użytkownika.')
+
+    def test_change_password_flow(self):
+        change_url = url('change-password')
+        self.assertEqual(self.client.post(change_url, {}).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.authorize(self.obtain().data['access'])
+        response = self.client.post(change_url, {
+            'old_password': 'zle', 'new_password': 'Nowe!Haslo456', 'new_password2': 'Nowe!Haslo456',
+        })
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data['old_password'], ['Aktualne hasło jest nieprawidłowe.'])
+        response = self.client.post(change_url, {
+            'old_password': STRONG_PASSWORD,
+            'new_password': 'Nowe!Haslo456',
+            'new_password2': 'Nowe!Haslo456',
+        })
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['detail'], 'Hasło zostało zmienione.')
+        self.assertEqual(self.client.get(change_url).status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+        self.client.credentials()
+        self.assertEqual(self.obtain().status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(self.obtain(password='Nowe!Haslo456').status_code, status.HTTP_200_OK)
+
+    def test_register_then_login_as_organizer(self):
+        response = self.client.post(url('register'), {
+            'username': 'nowy_org', 'email': 'org@example.com',
+            'password': STRONG_PASSWORD, 'password2': STRONG_PASSWORD,
+            'nickname': 'NowyOrg', 'role': 'organizer',
+        })
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertNotIn('password', response.data)
+        self.assertEqual(response.data['profile']['role'], 'organizer')
+        token = AccessToken(self.obtain('nowy_org').data['access'])
+        self.assertEqual(token['role'], 'organizer')
+
+    def test_register_validation_400(self):
+        response = self.client.post(url('register'), {
+            'username': 'jwt_player', 'password': '1', 'password2': '2', 'nickname': 'x',
+        })
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(set(response.data), {'username', 'nickname'})
+
+
+MATRIX_ROLES = (
+    ('anon', 'Anonim'),
+    ('player', 'Gracz (bez drużyny)'),
+    ('captain', 'Kapitan drużyny'),
+    ('organizer', 'Organizator (właściciel)'),
+    ('other_organizer', 'Inny organizator'),
+    ('admin', 'Admin (is_staff, bez profilu)'),
+)
+
+PERMISSION_MATRIX = (
+    ('Lista turniejów', 'GET', 'tournament-list', None, None,
+     (200, 200, 200, 200, 200, 200)),
+    ('Szczegóły nieopublikowanego szkicu', 'GET', 'tournament-detail', 'private_draft', None,
+     (404, 404, 404, 200, 404, 200)),
+    ('Utworzenie turnieju', 'POST', 'tournament-list', None, 'tournament',
+     (401, 403, 403, 201, 201, 403)),
+    ('Edycja turnieju', 'PATCH', 'tournament-detail', 'open_tournament', 'title',
+     (401, 403, 403, 200, 403, 200)),
+    ('Usunięcie turnieju (szkic)', 'DELETE', 'tournament-detail', 'announcement', None,
+     (401, 403, 403, 204, 403, 204)),
+    ('Otwarcie zapisów', 'POST', 'tournament-open-registration', 'announcement', None,
+     (401, 403, 403, 200, 403, 200)),
+    ('Start turnieju', 'POST', 'tournament-start', 'startable', None,
+     (401, 403, 403, 200, 403, 200)),
+    ('Zgłoszenie drużyny do turnieju', 'POST', 'tournament-register', 'second_open', 'register',
+     (401, 403, 201, 403, 403, 403)),
+    ('Lista zgłoszeń', 'GET', 'registration-list', None, None,
+     (401, 200, 200, 200, 200, 200)),
+    ('Potwierdzenie zgłoszenia', 'POST', 'registration-confirm', 'pending', None,
+     (401, 404, 403, 200, 404, 200)),
+    ('Anulowanie zgłoszenia drużyny kapitana', 'POST', 'registration-cancel', 'pending', None,
+     (401, 404, 200, 200, 404, 403)),
+    ('Anulowanie cudzego potwierdzonego zgłoszenia', 'POST', 'registration-cancel', 'confirmed', None,
+     (401, 403, 403, 200, 403, 403)),
+    ('Usunięcie zgłoszenia (DELETE)', 'DELETE', 'registration-detail', 'pending', None,
+     (401, 405, 405, 405, 405, 405)),
+    ('Raport wyniku meczu', 'POST', 'match-report-score', 'match', 'score',
+     (401, 403, 403, 200, 403, 200)),
+    ('Utworzenie drużyny', 'POST', 'team-list', None, 'team',
+     (401, 201, 201, 403, 403, 403)),
+    ('Edycja drużyny', 'PATCH', 'team-detail', 'team', 'team_name',
+     (401, 403, 200, 403, 403, 403)),
+    ('Usunięcie drużyny', 'DELETE', 'team-detail', 'spare_team', None,
+     (401, 403, 204, 403, 403, 403)),
+    ('Dodanie gry', 'POST', 'game-list', None, 'game',
+     (401, 403, 403, 403, 403, 201)),
+    ('Profil /me/', 'GET', 'me', None, None,
+     (401, 200, 200, 200, 200, 404)),
+)
+
+
+class PermissionMatrixApiTests(ApiTestBase):
+    def setUp(self):
+        super().setUp()
+        self.users = {
+            'anon': None,
+            'player': make_user('lonely_player'),
+            'captain': self.captain,
+            'organizer': self.organizer,
+            'other_organizer': make_user('org2', role=UserProfile.Role.ORGANIZER, is_verified=True),
+            'admin': User.objects.create_superuser('root', 'root@example.com', STRONG_PASSWORD),
+        }
+        confirmed_team = self.make_team('Aim Academy', 'AIM')
+        team_c, team_d = self.make_team('Team C', 'TC'), self.make_team('Team D', 'TD')
+        startable = self.make_tournament(title='Gotowy do startu')
+        self.set_dates(startable, self.now - timedelta(hours=1), self.now + timedelta(hours=1))
+        for team in (team_c, team_d):
+            self.registration(team, tournament=startable)
+        ongoing = self.make_tournament(title='Trwający', status=Tournament.Status.ONGOING)
+        self.objects = {
+            'open_tournament': self.tournament,
+            'second_open': self.make_tournament(title='Drugi otwarty'),
+            'private_draft': self.make_tournament(
+                title='Prywatny szkic', status=Tournament.Status.DRAFT, is_published=False
+            ),
+            'announcement': self.make_tournament(
+                title='Zapowiedź', status=Tournament.Status.DRAFT, is_published=True
+            ),
+            'startable': startable,
+            'pending': self.registration(self.team, TournamentRegistration.Status.PENDING),
+            'confirmed': self.registration(confirmed_team),
+            'match': Match.objects.create(
+                tournament=ongoing, team_a=team_c, team_b=team_d, round_number=1
+            ),
+            'team': self.team,
+            'spare_team': Team.objects.create(name='Zapasowa', tag='SPARE', captain=self.captain),
+        }
+        self.payloads = {
+            'tournament': {
+                'title': 'Turniej z macierzy', 'game_id': self.game.pk,
+                'registration_deadline': (self.now + timedelta(days=1)).isoformat(),
+                'start_date': (self.now + timedelta(days=2)).isoformat(),
+            },
+            'title': {'title': 'Zmieniony tytuł'},
+            'register': {'team': self.team.pk},
+            'score': {'score_a': 2, 'score_b': 1},
+            'team': {'name': 'Drużyna z macierzy', 'tag': 'MTX'},
+            'team_name': {'name': 'Nowa nazwa drużyny'},
+            'game': {'name': 'Valorant', 'team_size': 5},
+        }
+
+    def call(self, user, method, url_name, object_key, payload_key):
+        args = (self.objects[object_key].pk,) if object_key else ()
+        payload = self.payloads.get(payload_key)
+        with transaction.atomic():
+            self.client.force_authenticate(user)
+            response = self.client.generic(
+                method, url(url_name, *args),
+                data=json.dumps(payload) if payload else '',
+                content_type='application/json',
+            )
+            transaction.set_rollback(True)
+        return response.status_code
+
+    def test_permission_matrix(self):
+        for label, method, url_name, object_key, payload_key, expected in PERMISSION_MATRIX:
+            for (role, _), expected_code in zip(MATRIX_ROLES, expected):
+                with self.subTest(operation=label, role=role):
+                    actual = self.call(self.users[role], method, url_name, object_key, payload_key)
+                    self.assertEqual(actual, expected_code)
+
+    def test_forbidden_messages_are_polish(self):
+        self.client.force_authenticate(self.users['player'])
+        response = self.client.post(url('tournament-list'), self.payloads['tournament'])
+        self.assertEqual(
+            response.data['detail'], 'Tylko użytkownik z rolą organizatora może tworzyć turnieje.'
+        )
+        response = self.client.patch(url('team-detail', self.team.pk), self.payloads['team_name'])
+        self.assertEqual(response.data['detail'], 'Tylko kapitan drużyny może ją modyfikować.')
+        response = self.client.post(url('tournament-start', self.tournament.pk))
+        self.assertEqual(
+            response.data['detail'], 'Tylko organizator tego turnieju może wykonać tę operację.'
+        )
+        self.client.force_authenticate(self.users['organizer'])
+        response = self.client.post(url('team-list'), self.payloads['team'])
+        self.assertEqual(
+            response.data['detail'], 'Tylko użytkownik z rolą gracza może tworzyć drużyny.'
+        )
+        response = self.client.post(url('game-list'), self.payloads['game'])
+        self.assertEqual(response.data['detail'], 'Tylko administrator może modyfikować ten zasób.')
+        self.client.force_authenticate(self.users['player'])
+        response = self.client.post(url('registration-cancel', self.objects['confirmed'].pk))
+        self.assertIn('Tylko kapitan zgłoszonej drużyny', response.data['detail'])
+
+    def test_forbidden_actions_leave_database_unchanged(self):
+        self.client.force_authenticate(self.users['other_organizer'])
+        self.client.post(url('tournament-start', self.objects['startable'].pk))
+        self.client.patch(url('tournament-detail', self.tournament.pk), {'title': 'Przejęty'})
+        self.client.post(url('match-report-score', self.objects['match'].pk), self.payloads['score'])
+        self.objects['startable'].refresh_from_db()
+        self.tournament.refresh_from_db()
+        self.objects['match'].refresh_from_db()
+        self.assertEqual(self.objects['startable'].status, Tournament.Status.OPEN)
+        self.assertEqual(self.tournament.title, 'ClutchCup Winter')
+        self.assertEqual(self.objects['match'].status, Match.Status.SCHEDULED)

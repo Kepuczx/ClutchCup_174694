@@ -8,6 +8,7 @@ from django.utils.text import Truncator
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from .exceptions import ConflictError
 from .models import (
@@ -83,6 +84,39 @@ class ProfileFieldsValidationMixin:
                 'Ten SteamID jest już przypisany do innego konta.'
             )
         return value
+
+
+class TokenUserSerializer(serializers.ModelSerializer):
+    nickname = serializers.SerializerMethodField()
+    role = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ('id', 'username', 'email', 'nickname', 'role', 'is_staff')
+
+    def get_nickname(self, obj) -> str | None:
+        profile = getattr(obj, 'profile', None)
+        return profile.nickname if profile else None
+
+    def get_role(self, obj) -> str | None:
+        profile = getattr(obj, 'profile', None)
+        return profile.role if profile else None
+
+
+class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
+    @classmethod
+    def get_token(cls, user):
+        token = super().get_token(user)
+        profile = getattr(user, 'profile', None)
+        token['username'] = user.username
+        token['email'] = user.email
+        token['role'] = profile.role if profile else None
+        return token
+
+    def validate(self, attrs):
+        data = super().validate(attrs)
+        data['user'] = TokenUserSerializer(self.user).data
+        return data
 
 
 class UserProfileSerializer(serializers.ModelSerializer):

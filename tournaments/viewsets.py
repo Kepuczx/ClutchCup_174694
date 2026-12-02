@@ -9,7 +9,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 
 from .exceptions import ConflictError
@@ -24,6 +24,14 @@ from .models import (
     Team,
     Tournament,
     TournamentRegistration,
+)
+from .permissions import (
+    IsAdminOrReadOnly,
+    IsOrganizerOrReadOnly,
+    IsPlayer,
+    IsRegistrationParty,
+    IsTeamCaptain,
+    IsTournamentOwner,
 )
 from .serializers import (
     GameSerializer,
@@ -51,6 +59,8 @@ OPEN_STATE_LOCKED_FIELDS = {'game': 'game_id', 'format': 'format', 'entry_fee': 
 
 
 def visible_tournaments_q(user, prefix=''):
+    if user.is_staff:
+        return Q()
     published = Q(**{f'{prefix}is_published': True})
     if user.is_authenticated:
         return published | Q(**{f'{prefix}organizer': user})
@@ -141,17 +151,21 @@ def confirmed_seeds(tournament):
     ]
 
 
+class ActionPermissionsMixin:
+    action_permissions = {}
+
+    def get_permissions(self):
+        classes = self.action_permissions.get(self.action, self.permission_classes)
+        return [permission() for permission in classes]
+
+
 class GameViewSet(viewsets.ModelViewSet):
+    permission_classes = (IsAdminOrReadOnly,)
     queryset = Game.objects.annotate(tournaments_count=Count('tournaments', distinct=True))
     serializer_class = GameSerializer
     filterset_class = GameFilter
     search_fields = ('name',)
     ordering_fields = ('name', 'team_size', 'tournaments_count')
-
-    def get_permissions(self):
-        if self.action in ('list', 'retrieve'):
-            return [AllowAny()]
-        return [IsAdminUser()]
 
     def perform_destroy(self, instance):
         try:
@@ -161,18 +175,21 @@ class GameViewSet(viewsets.ModelViewSet):
 
 
 class TagViewSet(viewsets.ModelViewSet):
+    permission_classes = (IsAdminOrReadOnly,)
     queryset = Tag.objects.all()
     serializer_class = TagSerializer
     search_fields = ('name',)
     ordering_fields = ('name',)
 
-    def get_permissions(self):
-        if self.action in ('list', 'retrieve'):
-            return [AllowAny()]
-        return [IsAdminUser()]
 
-
-class TeamViewSet(viewsets.ModelViewSet):
+class TeamViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
+    permission_classes = (IsAuthenticatedOrReadOnly,)
+    action_permissions = {
+        'create': (IsAuthenticated, IsPlayer),
+        'update': (IsAuthenticated, IsTeamCaptain),
+        'partial_update': (IsAuthenticated, IsTeamCaptain),
+        'destroy': (IsAuthenticated, IsTeamCaptain),
+    }
     queryset = (
         Team.objects.select_related('captain__profile')
         .prefetch_related('members__profile')
@@ -187,11 +204,6 @@ class TeamViewSet(viewsets.ModelViewSet):
             return TeamListSerializer
         return TeamModelSerializer
 
-    def get_permissions(self):
-        if self.action in ('list', 'retrieve'):
-            return [AllowAny()]
-        return [IsAuthenticated()]
-
     def perform_create(self, serializer):
         serializer.save(captain=self.request.user)
 
@@ -202,7 +214,17 @@ class TeamViewSet(viewsets.ModelViewSet):
             raise ConflictError('Nie można usunąć drużyny, która uczestniczyła w turniejach.')
 
 
-class TournamentViewSet(viewsets.ModelViewSet):
+class TournamentViewSet(ActionPermissionsMixin, viewsets.ModelViewSet):
+    permission_classes = (IsAuthenticatedOrReadOnly,)
+    action_permissions = {
+        'create': (IsAuthenticated, IsOrganizerOrReadOnly),
+        'update': (IsAuthenticated, IsTournamentOwner),
+        'partial_update': (IsAuthenticated, IsTournamentOwner),
+        'destroy': (IsAuthenticated, IsTournamentOwner),
+        'open_registration': (IsAuthenticated, IsTournamentOwner),
+        'start': (IsAuthenticated, IsTournamentOwner),
+        'register': (IsAuthenticated,),
+    }
     filterset_class = TournamentFilter
     search_fields = ('title', 'description', 'game__name')
     ordering_fields = ('start_date', 'registration_deadline', 'prize_pool', 'entry_fee', 'created_at')
@@ -228,11 +250,6 @@ class TournamentViewSet(viewsets.ModelViewSet):
         if self.action == 'registrations':
             return TournamentRegistrationSerializer
         return TournamentModelSerializer
-
-    def get_permissions(self):
-        if self.action in ('list', 'retrieve', 'upcoming', 'registrations', 'standings'):
-            return [AllowAny()]
-        return [IsAuthenticated()]
 
     def perform_create(self, serializer):
         serializer.save(organizer=self.request.user, status=Status.DRAFT)
@@ -456,9 +473,16 @@ class TournamentViewSet(viewsets.ModelViewSet):
 
 
 class TournamentRegistrationViewSet(
-    mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet
+    ActionPermissionsMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
 ):
     permission_classes = (IsAuthenticated,)
+    action_permissions = {
+        'confirm': (IsAuthenticated, IsTournamentOwner),
+        'cancel': (IsAuthenticated, IsRegistrationParty),
+    }
     filterset_class = RegistrationFilter
     ordering_fields = ('registered_at', 'updated_at')
 
@@ -466,8 +490,13 @@ class TournamentRegistrationViewSet(
         if getattr(self, 'swagger_fake_view', False):
             return TournamentRegistration.objects.none()
         user = self.request.user
+        queryset = TournamentRegistration.objects.select_related(
+            'tournament__game', 'team__captain'
+        )
+        if user.is_staff:
+            return queryset
         return (
-            TournamentRegistration.objects.select_related('tournament__game', 'team__captain')
+            queryset
             .filter(
                 Q(team__captain=user)
                 | Q(team__members=user)
@@ -510,12 +539,6 @@ class TournamentRegistrationViewSet(
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         is_organizer = instance.tournament.organizer_id == request.user.pk
-        is_captain = instance.team.captain_id == request.user.pk
-        if not (is_organizer or is_captain):
-            raise PermissionDenied(
-                'Tylko kapitan zgłoszonej drużyny lub organizator turnieju może anulować '
-                'to zgłoszenie.'
-            )
         with transaction.atomic():
             tournament = lock_tournament(instance.tournament_id)
             registration = (
@@ -547,7 +570,9 @@ class TournamentRegistrationViewSet(
         return Response(TournamentRegistrationSerializer(registration).data)
 
 
-class MatchViewSet(viewsets.ReadOnlyModelViewSet):
+class MatchViewSet(ActionPermissionsMixin, viewsets.ReadOnlyModelViewSet):
+    permission_classes = (IsAuthenticatedOrReadOnly,)
+    action_permissions = {'report_score': (IsAuthenticated, IsTournamentOwner)}
     filterset_class = MatchFilter
     ordering_fields = ('round_number', 'completed_at')
 
@@ -560,11 +585,6 @@ class MatchViewSet(viewsets.ReadOnlyModelViewSet):
         if self.action == 'report_score':
             return MatchScoreSerializer
         return MatchSerializer
-
-    def get_permissions(self):
-        if self.action == 'report_score':
-            return [IsAuthenticated()]
-        return [AllowAny()]
 
     @extend_schema(request=MatchScoreSerializer, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=['post'], url_path='report-score')

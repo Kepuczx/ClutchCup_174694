@@ -1,7 +1,12 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from .cbv_views import PlatformSummaryAPIView
+from .cbv_views import (
+    ChangePasswordView,
+    CurrentUserProfileView,
+    PlatformSummaryAPIView,
+    UserRegisterView,
+)
 from .viewsets import (
     GameViewSet,
     MatchViewSet,
@@ -22,6 +27,9 @@ router.register('registrations', TournamentRegistrationViewSet, basename='regist
 router.register('matches', MatchViewSet, basename='match')
 
 urlpatterns = [
+    path('api/register/', UserRegisterView.as_view(), name='register'),
+    path('api/me/', CurrentUserProfileView.as_view(), name='me'),
+    path('api/change-password/', ChangePasswordView.as_view(), name='change-password'),
     path('api/v1/summary/', PlatformSummaryAPIView.as_view(), name='summary'),
     path('api/v1/', include(router.urls)),
 ]

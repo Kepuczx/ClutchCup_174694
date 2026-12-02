@@ -90,6 +90,7 @@ Pozostała konfiguracja `REST_FRAMEWORK`, `SIMPLE_JWT` i `SPECTACULAR_SETTINGS` 
 | `admin/` | Django Admin |
 | `api/token/` | `TokenObtainPairView` |
 | `api/token/refresh/` | `TokenRefreshView` |
+| `api/token/verify/` | `TokenVerifyView` |
 | `api/schema/` | `SpectacularAPIView` |
 | `api/docs/` | `SpectacularSwaggerView(url_name='schema')` |
 | `tournaments/` | `include('tournaments.urls')` |
@@ -122,7 +123,8 @@ Wynikowe prefiksy: zasoby domenowe są pod `/tournaments/api/v1/`, konta pod `/t
 
 - Wyłącznie JWT (`Authorization: Bearer <access>`). Żądanie bez tokenu do chronionego zasobu dostaje **401**.
 - Rola to pole `UserProfile.role`: `organizer` lub `player`. Wybiera się ją przy rejestracji konta i później jest tylko do odczytu w API (zmienia ją wyłącznie admin).
-- `is_staff` (admin) zarządza słownikami (`Game`, `Tag`) i polem `is_verified`.
+- `is_staff` (admin) zarządza słownikami (`Game`, `Tag`) i polem `is_verified`, widzi wszystkie turnieje, zgłoszenia i mecze oraz moderuje turnieje przez `IsTournamentOwner`.
+- Akcje bez wpisu w `action_permissions` dziedziczą `IsAuthenticatedOrReadOnly`, więc nowa akcja zapisu nigdy nie jest domyślnie otwarta dla anonima.
 
 ### 7.1. Klasy uprawnień (`permissions.py`)
 
@@ -130,7 +132,7 @@ Wynikowe prefiksy: zasoby domenowe są pod `/tournaments/api/v1/`, konta pod `/t
 |---|---|---|---|
 | `IsAdminOrReadOnly` | SAFE albo `is_staff` | jak obok | „Tylko administrator może modyfikować ten zasób.” |
 | `IsOrganizerOrReadOnly` | SAFE albo `profile.role == 'organizer'` | – | „Tylko użytkownik z rolą organizatora może tworzyć turnieje.” |
-| `IsTournamentOwner` | – | `obj.organizer == request.user` (dla `TournamentRegistration`/`Match` wg `obj.tournament.organizer`) | „Tylko organizator tego turnieju może wykonać tę operację.” |
+| `IsTournamentOwner` | – | `is_staff` albo `obj.organizer == request.user` (dla `TournamentRegistration`/`Match` wg `obj.tournament.organizer`) | „Tylko organizator tego turnieju może wykonać tę operację.” |
 | `IsPlayer` | `profile.role == 'player'` | – | „Tylko użytkownik z rolą gracza może tworzyć drużyny.” |
 | `IsTeamCaptain` | – | SAFE albo `obj.captain == request.user` | „Tylko kapitan drużyny może ją modyfikować.” |
 | `IsRegistrationParty` | – | `obj.team.captain == user` lub `obj.tournament.organizer == user` | „Tylko kapitan zgłoszonej drużyny lub organizator turnieju może anulować to zgłoszenie.” |
